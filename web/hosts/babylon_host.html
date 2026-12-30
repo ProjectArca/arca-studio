@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Arca Studio — Babylon.js Full Host</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #09090b; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #arca-badge {
+    position: fixed; left: 10px; bottom: 10px; z-index: 20;
+    font: 500 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(228,228,231,0.72); background: rgba(9,9,11,0.68);
+    border: 1px solid rgba(255,255,255,0.1); padding: 4px 8px; border-radius: 6px;
+    pointer-events: none;
+  }
+  #arca-fallback {
+    display: none; position: fixed; inset: 0; place-items: center;
+    color: #a1a1aa; font: 500 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+    text-align: center; padding: 24px;
+  }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<div id="arca-badge">Babylon.js WebGL2 · Eco</div>
+<div id="arca-fallback">Babylon.js runtime not bundled offline.<br/>Place <code>babylon.js</code> in <code>web/vendor/</code> or connect to network.</div>
+<script>
+(function () {
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  function boot() {
+    if (!window.BABYLON) {
+      document.getElementById("arca-fallback").style.display = "grid";
+      return;
+    }
+    const canvas = document.getElementById("renderCanvas");
+    const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true, adaptToDeviceRatio: false });
+    engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.5));
+
+    const scene = new BABYLON.Scene(engine);
+    scene.clearColor = new BABYLON.Color4(0.04, 0.04, 0.06, 1.0);
+
+    const camera = new BABYLON.ArcRotateCamera("cam", 0.85, 1.15, 7.2, new BABYLON.Vector3(0, 1.2, 0), scene);
+    camera.attachControl(canvas, true);
+
+    const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
+    hemi.intensity = 0.7;
+
+    const key = new BABYLON.DirectionalLight("key", new BABYLON.Vector3(-0.6, -1.0, -0.5), scene);
+    key.position = new BABYLON.Vector3(5, 8, 5);
+    key.intensity = 2.0;
+
+    const rim = new BABYLON.PointLight("rim", new BABYLON.Vector3(-5, 3, -4), scene);
+    rim.diffuse = new BABYLON.Color3(0.39, 0.4, 0.95);
+    rim.intensity = 18;
+
+    const glow = new BABYLON.GlowLayer("glow", scene);
+    glow.intensity = 0.45;
+
+    const ground = BABYLON.MeshBuilder.CreateGround("Studio_Floor", { width: 28, height: 28 }, scene);
+    const gMat = new BABYLON.PBRMaterial("Floor_Mat", scene);
+    gMat.albedoColor = new BABYLON.Color3(0.06, 0.06, 0.09);
+    gMat.metallic = 0.2;
+    gMat.roughness = 0.75;
+    ground.material = gMat;
+
+    const knot = BABYLON.MeshBuilder.CreateTorusKnot("Hero_BabylonKnot", { radius: 1.05, tube: 0.3, radialSegments: 140, tubularSegments: 28 }, scene);
+    knot.position.y = 1.65;
+    const pbr = new BABYLON.PBRMaterial("Hero_PBR", scene);
+    pbr.albedoColor = new BABYLON.Color3(0.88, 0.9, 0.96);
+    pbr.metallic = 0.88;
+    pbr.roughness = 0.16;
+    pbr.clearCoat.isEnabled = true;
+    pbr.clearCoat.intensity = 1.0;
+    knot.material = pbr;
+
+    const ring = BABYLON.MeshBuilder.CreateTorus("Accent_Ring", { diameter: 3.6, thickness: 0.05, tessellation: 96 }, scene);
+    ring.position.y = 1.65;
+    const rMat = new BABYLON.StandardMaterial("Ring_Emissive", scene);
+    rMat.emissiveColor = new BABYLON.Color3(0.39, 0.4, 0.95);
+    ring.material = rMat;
+
+    const ps = new BABYLON.ParticleSystem("Ambient_Particles", 240, scene);
+    ps.emitter = new BABYLON.Vector3(0, 0.4, 0);
+    ps.minEmitBox = new BABYLON.Vector3(-3, 0, -3);
+    ps.maxEmitBox = new BABYLON.Vector3(3, 0.4, 3);
+    ps.color1 = new BABYLON.Color4(0.45, 0.5, 1.0, 0.7);
+    ps.color2 = new BABYLON.Color4(0.22, 0.74, 0.97, 0.4);
+    ps.minSize = 0.05; ps.maxSize = 0.12;
+    ps.emitRate = 35;
+
+    let playing = true, simTime = 0, tool = "orbit";
+
+    scene.onPointerDown = function (evt) {
+      if (tool !== "annotate") return;
+      const rect = canvas.getBoundingClientRect();
+      const nx = (evt.clientX - rect.left) / rect.width;
+      const ny = (evt.clientY - rect.top) / rect.height;
+      const pick = scene.pick(evt.clientX - rect.left, evt.clientY - rect.top);
+      window.arcaPost && window.arcaPost({
+        type: "annotate_pick",
+        engine: "babylonjs",
+        nx: Number(nx.toFixed(4)),
+        ny: Number(ny.toFixed(4)),
+        targetName: (pick && pick.hit && pick.pickedMesh) ? pick.pickedMesh.name : "Background",
+        targetMeta: (pick && pick.hit && pick.pickedPoint) ? ("pos=[" + pick.pickedPoint.x.toFixed(2) + "," + pick.pickedPoint.y.toFixed(2) + "," + pick.pickedPoint.z.toFixed(2) + "]") : "empty",
+        timeSec: Number(simTime.toFixed(2))
+      });
+    };
+
+    engine.runRenderLoop(() => {
+      if (window.__arcaPaused) return;
+      if (playing) simTime += engine.getDeltaTime() / 1000;
+      knot.rotation.y = simTime * 0.5;
+      ring.rotation.x = Math.sin(simTime * 0.7) * 0.5;
+      ring.rotation.z = simTime * 0.3;
+      scene.render();
+    });
+
+    window.addEventListener("resize", () => engine.resize());
+
+    window.__arcaStudio = {
+      engine: "babylonjs",
+      setPlaying: (v) => { playing = !!v; },
+      setTime: (t) => { simTime = Number(t) || 0; scene.render(); },
+      setWireframe: (v) => { pbr.wireframe = !!v; },
+      toggleWireframe: () => { pbr.wireframe = !pbr.wireframe; },
+      toggleParticles: () => { if (ps.isStarted()) ps.stop(); else ps.start(); },
+      setParticles: (v) => { if (v) ps.start(); else ps.stop(); },
+      setTool: (t) => {
+        tool = t || "orbit";
+        document.getElementById("arca-badge").textContent = "Babylon.js WebGL2 · " + (tool === "annotate" ? "Click mesh to annotate" : "Orbit");
+      },
+      cycleLighting: () => {
+        const m = ((window.__arcaLightIdx || 0) + 1) % 3;
+        window.__arcaLightIdx = m;
+        window.__arcaStudio.setLighting(m);
+      },
+      setLighting: (idx) => {
+        if (idx === 0) { scene.clearColor = new BABYLON.Color4(0.04, 0.04, 0.06, 1); rim.diffuse = new BABYLON.Color3(0.39, 0.4, 0.95); }
+        else if (idx === 1) { scene.clearColor = new BABYLON.Color4(0.1, 0.1, 0.13, 1); rim.diffuse = new BABYLON.Color3(0.22, 0.74, 0.97); }
+        else { scene.clearColor = new BABYLON.Color4(0.02, 0.03, 0.05, 1); rim.diffuse = new BABYLON.Color3(0.96, 0.62, 0.04); }
+      }
+    };
+    window.arcaStudio = window.__arcaStudio;
+
+    window.__arcaDispose = () => {
+      try { ps.dispose(); glow.dispose(); scene.dispose(); engine.dispose(); } catch (_) {}
+    };
+  }
+
+  loadScript("../vendor/babylon.js")
+    .catch(() => loadScript("https://cdn.babylonjs.com/babylon.js"))
+    .then(boot)
+    .catch(boot);
+})();
+</script>
+</body>
+</html>

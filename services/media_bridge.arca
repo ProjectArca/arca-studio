@@ -1,9 +1,10 @@
 /// Arca Studio Media & Precision 3D Bridge (`caps = ["Fs", "Process", "Stdio"]`).
 /// Connects directly to:
-///   1. ArcaMotion Engine (`arcamotion render` / `snapshot` / `sfx gen`) for 1080p60 MP4 & WAV SFX
+///   1. ArcaMotion Engine (`render`, `snapshot`, `inspect`, `filmstrip`, `peaks`, `sfx gen`)
 ///   2. `pkg/arca3d` pure-Arca `f64` CSG/SDF solid generator & `.GLB`/`.STL`/`.OBJ` exporter
 
-import { exists as fs_exists, mkdir_all as fs_mkdir_all } from "std/fs"
+import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import { contains as str_contains, replace as str_replace, len as str_len } from "std/string"
 import { proc_stream_open, exec_capture } from "native"
 import {
     mesh_precision_housing, mesh_beveled_box, mesh_torus,
@@ -19,6 +20,23 @@ export function arcamotion_available(): bool needs { Fs } {
     return fs_exists(arcamotion_bin_path())
 }
 
+export function sfx_preset_count(): i64 { return 12 }
+
+export function sfx_preset_name(idx: i64): string {
+    if (idx == 0) { return "whoosh" }
+    if (idx == 1) { return "swoosh" }
+    if (idx == 2) { return "pop" }
+    if (idx == 3) { return "click" }
+    if (idx == 4) { return "impact" }
+    if (idx == 5) { return "subdrop" }
+    if (idx == 6) { return "chime" }
+    if (idx == 7) { return "riser" }
+    if (idx == 8) { return "pad" }
+    if (idx == 9) { return "shimmer" }
+    if (idx == 10) { return "glitch" }
+    return "typewriter"
+}
+
 /// Start a streaming 1080p 60FPS MP4 render via ArcaMotion (returns `proc_stream` handle).
 export function start_motion_render_mp4(html_path: string, out_mp4: string, cwd: string): i64 needs { Process, Fs } {
     const _mk = fs_mkdir_all(cwd)
@@ -30,13 +48,58 @@ export function start_motion_render_mp4(html_path: string, out_mp4: string, cwd:
 /// Capture a deterministic PNG still frame at `time_sec` via ArcaMotion.
 export function render_motion_snapshot(html_path: string, time_sec: f64, out_png: string): string needs { Process } {
     const bin = arcamotion_bin_path()
-    return exec_capture(`"${bin}" snapshot "${html_path}" --at ${time_sec} -o "${out_png}"`)
+    return exec_capture(`"${bin}" snapshot "${html_path}" --at ${time_sec} -o "${out_png}" --quiet`)
+}
+
+/// Capture a preview PNG frame at reduced resolution (960x540) for fast live scrubbing (0% WebKit).
+export function render_motion_preview_frame(html_path: string, time_sec: f64, out_png: string): string needs { Process } {
+    const bin = arcamotion_bin_path()
+    return exec_capture(`"${bin}" snapshot "${html_path}" --at ${time_sec} --resolution 960x540 -o "${out_png}" --quiet`)
+}
+
+/// Inspect HTML Motion composition metadata, audio tracks, and DOM element bounding boxes.
+export function motion_inspect_json(html_path: string, time_sec: f64): string needs { Process } {
+    const bin = arcamotion_bin_path()
+    return exec_capture(`"${bin}" inspect "${html_path}" --start ${time_sec} --json`)
+}
+
+/// Generate evenly spaced filmstrip thumbnail PNGs for the Motion NLE Dock.
+export function motion_filmstrip_json(html_path: string, count: i64, thumb_w: i64, out_dir: string): string needs { Process, Fs } {
+    const _mk = fs_mkdir_all(out_dir)
+    const bin = arcamotion_bin_path()
+    return exec_capture(`"${bin}" filmstrip "${html_path}" --count ${count} --width ${thumb_w} --out-dir "${out_dir}" --json`)
+}
+
+/// Start async background preview frame sequence generation (non-blocking, smooth GPU playback).
+export function start_motion_preview_seq_async(html_path: string, count: i64, out_dir: string): i64 needs { Process, Fs } {
+    const _mk = fs_mkdir_all(out_dir)
+    const bin = arcamotion_bin_path()
+    const cmd = `"${bin}" filmstrip "${html_path}" --resolution 640x360 --count ${count} --width 640 --out-dir "${out_dir}" --json`
+    return proc_stream_open(out_dir, cmd)
+}
+
+/// Compute normalized waveform peak buckets (0.0..1.0) for an audio file or `sfx:<preset>`.
+export function motion_audio_peaks_json(src: string, duration_sec: f64, buckets: i64): string needs { Process } {
+    const bin = arcamotion_bin_path()
+    return exec_capture(`"${bin}" peaks "${src}" -d ${duration_sec} --buckets ${buckets} --json`)
 }
 
 /// Synthesize a procedural 48kHz stereo WAV SFX preset via ArcaMotion.
 export function generate_motion_sfx(preset: string, duration_sec: f64, out_wav: string): string needs { Process } {
     const bin = arcamotion_bin_path()
     return exec_capture(`"${bin}" sfx gen "${preset}" -d ${duration_sec} -o "${out_wav}"`)
+}
+
+/// Insert an `<audio src="sfx:<preset>" data-start="..." data-duration="..." data-volume="0.85"></audio>` tag into HTML.
+export function insert_sfx_cue_into_html(html_path: string, preset: string, start_sec: f64, duration_sec: f64): bool needs { Fs } {
+    if (!fs_exists(html_path)) { return false }
+    const raw = fs_read(html_path)
+    if (str_len(raw) == 0) { return false }
+    const tag = `  <audio src="sfx:${preset}" data-start="${start_sec}" data-duration="${duration_sec}" data-volume="0.85"></audio>\n</body>`
+    if (str_contains(raw, "</body>")) {
+        return fs_write(html_path, str_replace(raw, "</body>", tag))
+    }
+    return fs_write(html_path, `${raw}\n<audio src="sfx:${preset}" data-start="${start_sec}" data-duration="${duration_sec}" data-volume="0.85"></audio>\n`)
 }
 
 /// Export a real precision `f64` CSG/SDF solid directly via `pkg/arca3d` (`0`=OBJ, `1`=STL, `2`=GLB).

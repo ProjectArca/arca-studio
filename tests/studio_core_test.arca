@@ -44,8 +44,8 @@ function main(): i32 needs { Fs, Env, Process, Stdio } {
     const vm = StringVec.new()
     const vl = StringVec.new()
     vault_seed_defaults(vn, vm, vl)
-    fails = fails + check(vn.len() == 7, "7 reproduced ForgeADE vault scenes")
-    fails = fails + check(str_eq(vn.get(0), "Kamar_Tidur_Isometrik.js"), "default vault[0]")
+    fails = fails + check(vn.len() == 11, "11 default vault scenes")
+    fails = fails + check(str_eq(vn.get(0), "Arca_Studio_Launch.html"), "default vault[0]")
 
     // 4. acp_bridge (new multi-harness + SSE signatures)
     fails = fails + check(acp_harness_count() == 8, "8 harnesses")
@@ -53,7 +53,7 @@ function main(): i32 needs { Fs, Env, Process, Stdio } {
     fails = fails + check(acp_model_count(1) >= 4, "AGY models >= 4")
     fails = fails + check(str_eq(effort_label(2), "High"), "effort 2 High")
 
-    const sp = build_studio_prompt("Add rain", "Level_01.scene", "Game Env", "00:04.2", "ARCA HUB", "Studio Dark", false, true)
+    const sp = build_studio_prompt("Add rain", "Level_01.scene", "", "Game Env", "threejs", "00:04.2", "ARCA HUB", "Studio Dark", false, true, "")
     fails = fails + check(str_contains(sp, "Level_01.scene") && str_contains(sp, "ARCA HUB"), "studio context injection")
 
     const cmd = build_acp_cli_cmd(1, "hello", "gemini-helium-high", 2)

@@ -1,20 +1,29 @@
-/// Center Stage: Viewport (Empty Canvas / Live WKWebView) | Code | Logs with controlled scrolling.
+/// Center Stage: Viewport (Empty Canvas | Ephemeral Three.js/Babylon.js WebView | Live ArcaMotion 0% WebKit | Native Metal) | Code | Logs.
 
 import { Element, mapRange } from "react"
-import { Col, Row, Text, Icon, Scroll, CodeBlock, Spacer, cn } from "ui"
+import { Col, Row, Text, Icon, Image, Scroll, CodeBlock, Spacer, cn } from "ui"
 import {
     icon_eye, icon_code, icon_terminal, icon_copy, icon_move, icon_pin_plus, icon_focus, icon_sun, icon_refresh
 } from "@/app/native/pkg/icons"
 import { mode_name, mode_renderer_label, lighting_name, starter_source_for_mode } from "@/core/scene_doc"
 import {
-    studio_get, studio_save, studio_clamp_scroll, active_file_name, studio_return_to_host,
-    act_set_tool, act_toggle_wireframe, act_cycle_lighting
+    studio_get, studio_save, studio_clamp_scroll, active_file_name, active_engine_label,
+    act_set_tool, act_toggle_wireframe, act_cycle_lighting, act_cycle_dpr,
+    act_motion_canvas_pick, act_refresh_motion_assets
 } from "../store/studio_state.arca"
+import { AnnotationComposerPopover } from "./AnnotationOverlay"
 import { clipboard_write } from "native"
+import { exists as fs_exists, read as fs_read } from "std/fs"
+import { len as str_len } from "std/string"
 
 export function CenterStage(): Element {
     const s = studio_get()
-    const src = starter_source_for_mode(s.active_mode, active_file_name(s), s.sign_text, s.particles, s.terrain)
+    const real_path = if str_len(s.active_html_path) > 0 { s.active_html_path } else { `${s.studio_root}/vault/scenes/${active_file_name(s)}` }
+    const src = if fs_exists(real_path) {
+        fs_read(real_path)
+    } else {
+        starter_source_for_mode(s.active_mode, active_file_name(s), s.sign_text, s.particles, s.terrain)
+    }
 
     return (
         <Col className="flex-1 h-full bg-base overflow-hidden">
@@ -51,62 +60,125 @@ export function CenterStage(): Element {
 
                 <Spacer />
 
-                {s.viewing_external_html && (
-                    <Row
-                        className="h-6 px-2.5 mr-2 gap-1.5 rounded-md bg-accent-soft hover:bg-elevated border border-accent items-center cursor-pointer shrink-0"
-                        onClick={studio_return_to_host}
-                    >
-                        <Icon iconId={icon_refresh()} size={11.5} className="text-accent" />
-                        <Text className="text-[10px] font-mono text-accent">Native Metal</Text>
+                {!s.empty_canvas && (
+                    <Row className="gap-1.5 mr-2 items-center shrink-0">
+                        <Row
+                            className={cn("h-6 px-2 gap-1 rounded-md border items-center cursor-pointer",
+                                s.viewport_tool == 0 ? "bg-elevated border-strong" : "bg-base border-subtle hover:bg-hover")}
+                            onClick={() => act_set_tool(0)}
+                        >
+                            <Icon iconId={icon_move()} size={11.5} className="text-secondary" />
+                            <Text className="text-[10px] text-secondary">Orbit</Text>
+                        </Row>
+                        <Row
+                            className={cn("h-6 px-2 gap-1 rounded-md border items-center cursor-pointer",
+                                s.viewport_tool == 1 ? "bg-accent-soft border-accent" : "bg-base border-subtle hover:bg-hover")}
+                            onClick={() => act_set_tool(1)}
+                        >
+                            <Icon iconId={icon_pin_plus()} size={11.5} className={s.viewport_tool == 1 ? "text-accent" : "text-secondary"} />
+                            <Text className={cn("text-[10px]", s.viewport_tool == 1 ? "text-accent" : "text-secondary")}>Annotate</Text>
+                        </Row>
+                        {(s.active_engine == 1 || s.active_engine == 2) && (
+                            <Row
+                                className="h-6 px-2 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                                onClick={act_cycle_dpr}
+                            >
+                                <Text className="text-[9.5px] font-mono text-muted">{`Eco ${s.webview_dpr}x`}</Text>
+                            </Row>
+                        )}
+                        {s.active_engine == 3 && (
+                            <Row
+                                className="h-6 px-2 gap-1 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                                onClick={act_refresh_motion_assets}
+                            >
+                                <Icon iconId={icon_refresh()} size={10.5} className="text-muted" />
+                                <Text className="text-[9.5px] font-mono text-muted">Reload</Text>
+                            </Row>
+                        )}
                     </Row>
                 )}
 
-                <Row className="gap-2.5 items-center shrink-0 pr-1">
-                    <Row className="h-6 px-3.5 rounded-md bg-elevated border border-subtle items-center shrink-0">
-                        <Text className="text-[10px] font-mono text-accent">
-                            {if s.empty_canvas { "Empty Canvas" } else { "Native Metal · JSC" }}
-                        </Text>
+                <Row className="gap-2 items-center shrink-0 pr-1">
+                    <Row className="h-6 px-3 rounded-md bg-elevated border border-subtle items-center shrink-0">
+                        <Text className="text-[10px] font-mono text-accent">{active_engine_label(s)}</Text>
                     </Row>
-                    <Text className="text-[11px] font-mono text-muted shrink-0">{lighting_name(s.lighting_idx)}</Text>
+                    {s.active_engine != 3 && (
+                        <Text className="text-[10px] font-mono text-muted shrink-0">{lighting_name(s.lighting_idx)}</Text>
+                    )}
                 </Row>
             </Row>
 
             {s.center_tab == 0 && (
-                <Col className="flex-1 w-full bg-[#09090BFF] items-center justify-center relative p-6 gap-4 overflow-hidden">
-                    <Col className="w-[460px] max-w-full rounded-xl bg-surface border border-strong p-5 gap-2.5 items-center">
-                        <Row className="gap-2 items-center">
-                            <Row className={if s.empty_canvas { "w-2 h-2 rounded-full bg-muted" } else { "w-2 h-2 rounded-full bg-success" }} />
-                            <Text className="text-[11px] font-mono text-accent">
-                                {if s.empty_canvas { "Empty Canvas · Low-Memory Idle" } else { mode_renderer_label(s.active_mode) }}
-                            </Text>
-                        </Row>
-                        <Text className="text-[22px] font-semibold text-primary">
-                            {if s.empty_canvas { s.active_project } else { s.sign_text }}
-                        </Text>
-                        <Text className="text-xs text-secondary">
-                            {if s.empty_canvas { "Ask Copilot or pick a Preset / Vault scene to start." } else { `${mode_name(s.active_mode)} · ${lighting_name(s.lighting_idx)}` }}
-                        </Text>
-                        {!s.empty_canvas && (
-                            <Row className="gap-2 pt-2">
-                                <Row className={cn("h-7 px-2.5 gap-1.5 rounded-md border items-center cursor-pointer", s.viewport_tool == 0 ? "bg-elevated border-strong" : "bg-base border-subtle")} onClick={() => act_set_tool(0)}>
-                                    <Icon iconId={icon_move()} size={13.0} className="text-primary" />
-                                    <Text className="text-xs text-primary">Orbit</Text>
-                                </Row>
-                                <Row className={cn("h-7 px-2.5 gap-1.5 rounded-md border items-center cursor-pointer", s.viewport_tool == 1 ? "bg-elevated border-accent" : "bg-base border-subtle")} onClick={() => act_set_tool(1)}>
-                                    <Icon iconId={icon_pin_plus()} size={13.0} className="text-secondary" />
-                                    <Text className="text-xs text-secondary">Annotate</Text>
-                                </Row>
-                                <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-base border border-subtle items-center cursor-pointer" onClick={act_toggle_wireframe}>
-                                    <Icon iconId={icon_focus()} size={13.0} className="text-secondary" />
-                                    <Text className="text-xs text-secondary">Inspect</Text>
-                                </Row>
-                                <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-base border border-subtle items-center cursor-pointer" onClick={act_cycle_lighting}>
-                                    <Icon iconId={icon_sun()} size={13.0} className="text-secondary" />
-                                    <Text className="text-xs text-secondary">Lighting</Text>
-                                </Row>
+                <Col className="flex-1 w-full bg-[#09090BFF] items-center justify-center relative p-4 gap-3 overflow-hidden">
+                    {s.active_engine == 3 && s.motion_frame_tex > 0 && (
+                        <Col className="w-full flex-1 items-center justify-center gap-2 overflow-hidden">
+                            <Row
+                                className="rounded-lg overflow-hidden border border-subtle bg-black cursor-pointer shrink-0"
+                                onClick={() => act_motion_canvas_pick(0.5, 0.5)}
+                            >
+                                {s.ann_draft_open && (
+                                    <Image texId={s.motion_frame_tex} imgW={480} imgH={270} w={480.0} h={270.0} className="w-[480px] h-[270px]" />
+                                )}
+                                {!s.ann_draft_open && (
+                                    <Image texId={s.motion_frame_tex} imgW={720} imgH={405} w={720.0} h={405.0} className="w-[720px] h-[405px]" />
+                                )}
                             </Row>
-                        )}
-                    </Col>
+                            {s.viewport_tool == 1 && s.motion_el_selectors.len() > 0 && (
+                                <Row className="w-full max-w-[720px] gap-1.5 items-center justify-center overflow-hidden shrink-0">
+                                    <Text className="text-[9.5px] font-mono text-muted shrink-0">Pick element:</Text>
+                                    {mapRange(if s.motion_el_selectors.len() > 5 { 5 } else { s.motion_el_selectors.len() }, (ei: i64) => (
+                                        <Row
+                                            className="h-6 px-2.5 rounded bg-surface hover:bg-accent-soft border border-subtle hover:border-accent items-center cursor-pointer shrink-0"
+                                            onClick={() => act_motion_canvas_pick(-1.0, to_f64(ei))}
+                                        >
+                                            <Text className="text-[9.5px] font-mono text-primary">{s.motion_el_selectors.get(ei)}</Text>
+                                        </Row>
+                                    ))}
+                                </Row>
+                            )}
+                            <AnnotationComposerPopover />
+                        </Col>
+                    )}
+
+                    {(s.active_engine != 3 || s.motion_frame_tex <= 0) && (
+                        <Col className="w-full flex-1 items-center justify-center gap-4">
+                            <Col className="w-[460px] max-w-full rounded-xl bg-surface border border-strong p-5 gap-2.5 items-center">
+                                <Row className="gap-2 items-center">
+                                    <Row className={if s.empty_canvas { "w-2 h-2 rounded-full bg-muted" } else { "w-2 h-2 rounded-full bg-success" }} />
+                                    <Text className="text-[11px] font-mono text-accent">
+                                        {if s.empty_canvas { "Empty Canvas · Low-Memory Idle" } else { active_engine_label(s) }}
+                                    </Text>
+                                </Row>
+                                <Text className="text-[22px] font-semibold text-primary">
+                                    {if s.empty_canvas { s.active_project } else { active_file_name(s) }}
+                                </Text>
+                                <Text className="text-xs text-secondary">
+                                    {if s.empty_canvas { "Ask Copilot or pick a Vault scene (ArcaMotion Live, Three.js Full, Babylon.js)." } else { `${mode_name(s.active_mode)} · ${lighting_name(s.lighting_idx)}` }}
+                                </Text>
+                                {!s.empty_canvas && (
+                                    <Row className="gap-2 pt-2">
+                                        <Row className={cn("h-7 px-2.5 gap-1.5 rounded-md border items-center cursor-pointer", s.viewport_tool == 0 ? "bg-elevated border-strong" : "bg-base border-subtle")} onClick={() => act_set_tool(0)}>
+                                            <Icon iconId={icon_move()} size={13.0} className="text-primary" />
+                                            <Text className="text-xs text-primary">Orbit</Text>
+                                        </Row>
+                                        <Row className={cn("h-7 px-2.5 gap-1.5 rounded-md border items-center cursor-pointer", s.viewport_tool == 1 ? "bg-elevated border-accent" : "bg-base border-subtle")} onClick={() => act_set_tool(1)}>
+                                            <Icon iconId={icon_pin_plus()} size={13.0} className="text-secondary" />
+                                            <Text className="text-xs text-secondary">Annotate</Text>
+                                        </Row>
+                                        <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-base border border-subtle items-center cursor-pointer" onClick={act_toggle_wireframe}>
+                                            <Icon iconId={icon_focus()} size={13.0} className="text-secondary" />
+                                            <Text className="text-xs text-secondary">Inspect</Text>
+                                        </Row>
+                                        <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-base border border-subtle items-center cursor-pointer" onClick={act_cycle_lighting}>
+                                            <Icon iconId={icon_sun()} size={13.0} className="text-secondary" />
+                                            <Text className="text-xs text-secondary">Lighting</Text>
+                                        </Row>
+                                    </Row>
+                                )}
+                            </Col>
+                            <AnnotationComposerPopover />
+                        </Col>
+                    )}
                 </Col>
             )}
 
@@ -136,7 +208,7 @@ export function CenterStage(): Element {
             {s.center_tab == 2 && (
                 <Col className="flex-1 w-full bg-base p-5 gap-3 overflow-hidden">
                     <Row className="w-full pb-2.5 border-b border-subtle items-center">
-                        <Text className="text-xs font-mono text-muted">ACP & Studio Telemetry Stream</Text>
+                        <Text className="text-xs font-mono text-muted">ACP, WebView & ArcaMotion Telemetry Stream</Text>
                         <Spacer />
                         <Row className="gap-1.5 items-center">
                             <Row className="w-1.5 h-1.5 rounded-full bg-success" />

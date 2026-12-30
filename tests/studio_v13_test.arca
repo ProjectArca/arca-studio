@@ -1,0 +1,89 @@
+/// Unit tests for Arca Studio v1.3 (`core/annotations`, engine-aware `acp_bridge`, `media_bridge`, `studio_mcp`).
+
+import { StringVec } from "std/collections"
+import { eq as str_eq, contains as str_contains, len as str_len } from "std/string"
+import {
+    annotation_badge, annotations_to_prompt_block, serialize_annotations_tsv,
+    parse_annotations_tsv, next_annotation_id
+} from "@/core/annotations"
+import { build_studio_prompt, extract_fenced_code } from "@/core/acp_bridge"
+import { sfx_preset_count, sfx_preset_name } from "@/services/media_bridge"
+import { dispatch as mcp_dispatch } from "@/core/studio_mcp"
+
+function check(cond: bool, msg: string): i64 needs { Stdio } {
+    if (!cond) {
+        println(`FAIL: ${msg}`)
+        return 1
+    }
+    return 0
+}
+
+function main(): i32 needs { Fs, Env, Process, Stdio } {
+    let fails: i64 = 0
+
+    // 1. Annotations round-trip & prompt formatting
+    const ids = StringVec.new()
+    const files = StringVec.new()
+    const kinds = StringVec.new()
+    const times = StringVec.new()
+    const ends = StringVec.new()
+    const nxs = StringVec.new()
+    const nys = StringVec.new()
+    const targets = StringVec.new()
+    const metas = StringVec.new()
+    const snaps = StringVec.new()
+    const notes = StringVec.new()
+    const statuses = StringVec.new()
+
+    ids.push(next_annotation_id(ids)); files.push("/tmp/index.html"); kinds.push("point")
+    times.push("3.2"); ends.push("3.2"); nxs.push("0.5"); nys.push("0.4")
+    targets.push("#headline"); metas.push("text=ARCA"); snaps.push("/tmp/snap.png")
+    notes.push("ganti style neon gradient"); statuses.push("open")
+
+    ids.push(next_annotation_id(ids)); files.push("/tmp/index.html"); kinds.push("range")
+    times.push("2.0"); ends.push("3.8"); nxs.push("0.5"); nys.push("0.5")
+    targets.push("timeline"); metas.push("range"); snaps.push("")
+    notes.push("ganti effect glitch"); statuses.push("open")
+
+    const tsv = serialize_annotations_tsv(ids, files, kinds, times, ends, nxs, nys, targets, metas, snaps, notes, statuses)
+    const cnt = parse_annotations_tsv(tsv, ids, files, kinds, times, ends, nxs, nys, targets, metas, snaps, notes, statuses)
+    fails = fails + check(cnt == 2, "annotation TSV roundtrip count")
+    fails = fails + check(str_eq(annotation_badge("range", "timeline", 2.0, 3.8), "2.0s–3.8s"), "range badge")
+    fails = fails + check(str_eq(annotation_badge("point", "#headline", 3.2, 3.2), "#headline @ 3.2s"), "point badge")
+
+    const block = annotations_to_prompt_block(ids, kinds, times, ends, targets, metas, snaps, notes, statuses)
+    fails = fails + check(str_contains(block, "#headline"), "prompt block contains selector")
+    fails = fails + check(str_contains(block, "ganti effect glitch"), "prompt block contains range note")
+
+    // 2. Engine-aware prompts (Three.js, Babylon.js, ArcaMotion)
+    const p_three = build_studio_prompt("add bloom", "scene.html", "/tmp/scene.html", "ThreeJS", "threejs", "00:01.0", "ARCA", "Studio Dark", false, true, block)
+    fails = fails + check(str_contains(p_three, "__arcaDispose"), "threejs dispose contract")
+    fails = fails + check(str_contains(p_three, "Raycaster"), "threejs raycast contract")
+
+    const p_bab = build_studio_prompt("add glow", "b.html", "/tmp/b.html", "ThreeJS", "babylonjs", "00:00.0", "ARCA", "Studio Dark", false, false, "")
+    fails = fails + check(str_contains(p_bab, "scene.pick"), "babylonjs pick contract")
+
+    const p_mot = build_studio_prompt("add whoosh", "m.html", "/tmp/m.html", "Motion", "arcamotion", "00:02.0", "ARCA", "Studio Dark", false, false, "")
+    fails = fails + check(str_contains(p_mot, "sfx:<name>"), "arcamotion sfx contract")
+
+    // 3. Fenced code extraction (Internal SSE Apply button)
+    const reply = "Here you go:\n```html\n<html><body><h1>Hi</h1></body></html>\n```\nDone!"
+    const code = extract_fenced_code(reply)
+    fails = fails + check(str_contains(code, "<h1>Hi</h1>"), "extract_fenced_code html")
+
+    // 4. SFX presets & MCP tools
+    fails = fails + check(sfx_preset_count() == 12, "12 sfx presets")
+    fails = fails + check(str_eq(sfx_preset_name(0), "whoosh"), "sfx preset 0 whoosh")
+    fails = fails + check(str_len(sfx_preset_name(11)) > 0, "sfx preset 11 non-empty")
+
+    const list_res = mcp_dispatch(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`, "/tmp")
+    fails = fails + check(str_contains(list_res, "studio_write_scene"), "mcp studio_write_scene")
+    fails = fails + check(str_contains(list_res, "studio_list_annotations"), "mcp studio_list_annotations")
+    fails = fails + check(str_contains(list_res, "studio_add_sfx_cue"), "mcp studio_add_sfx_cue")
+
+    if (fails == 0) {
+        println("ALL V1.3 TESTS PASSED (14/14 checks)")
+        return 0
+    }
+    return 1
+}

@@ -1,0 +1,169 @@
+/// Pure sans-I/O Arca Studio AI Annotation Model & TSV Persistence Helpers (`caps = []`).
+/// Supports:
+///   - "point"  : clicked element / mesh at (nx, ny, time_sec)
+///   - "region" : dragged box (nx, ny, nw, nh, time_sec)
+///   - "range"  : dragged timeline range [time_sec, end_sec]
+
+import { StringVec } from "std/collections"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, split as str_split,
+    split_count as str_split_count, replace as str_replace, parse_i64, to_string
+} from "std/string"
+
+export struct StudioAnnotation {
+    id: string,
+    file_path: string,
+    kind: string,         // "point" | "region" | "range"
+    mode: i64,            // 1=ThreeJS, 2=Motion, 3=Asset, 4=Arca3D, 5=GameEnv
+    time_sec: f64,
+    end_sec: f64,
+    nx: f64,
+    ny: f64,
+    nw: f64,
+    nh: f64,
+    target_ref: string,   // CSS selector "#headline" or meshName "Hero_TorusKnot"
+    target_meta: string,  // text snippet / material / world pos
+    snapshot_path: string,
+    note: string,
+    status: string        // "open" | "applied" | "resolved"
+}
+
+function clean_tsv(s: string): string {
+    let r = str_replace(s, "\t", " ")
+    r = str_replace(r, "\n", " ")
+    r = str_replace(r, "\r", "")
+    return str_trim(r)
+}
+
+export function fmt_sec1(sec: f64): string {
+    const s = if sec < 0.0 { 0.0 } else { sec }
+    const tenths = to_i64(s * 10.0 + 0.5)
+    const w = tenths / 10
+    const d = tenths % 10
+    return `${w}.${d}s`
+}
+
+export function annotation_badge(kind: string, target_ref: string, time_sec: f64, end_sec: f64): string {
+    if (str_eq(kind, "range") && end_sec > time_sec + 0.05) {
+        return `${fmt_sec1(time_sec)}–${fmt_sec1(end_sec)}`
+    }
+    const tref = if str_len(target_ref) > 0 { target_ref } else { "frame" }
+    return `${tref} @ ${fmt_sec1(time_sec)}`
+}
+
+export function annotation_to_tsv_line(a: StudioAnnotation): string {
+    return `${clean_tsv(a.id)}\t${clean_tsv(a.file_path)}\t${clean_tsv(a.kind)}\t${a.mode}\t${a.time_sec}\t${a.end_sec}\t${a.nx}\t${a.ny}\t${a.nw}\t${a.nh}\t${clean_tsv(a.target_ref)}\t${clean_tsv(a.target_meta)}\t${clean_tsv(a.snapshot_path)}\t${clean_tsv(a.note)}\t${clean_tsv(a.status)}`
+}
+
+export function annotations_to_prompt_block(
+    ids: StringVec,
+    kinds: StringVec,
+    times: StringVec,
+    ends: StringVec,
+    targets: StringVec,
+    metas: StringVec,
+    snaps: StringVec,
+    notes: StringVec,
+    statuses: StringVec
+): string {
+    let block = ""
+    let count: i64 = 0
+    let i: i64 = 0
+    while (i < ids.len()) {
+        const st = if i < statuses.len() { statuses.get(i) } else { "open" }
+        if (str_eq(st, "open")) {
+            const kd = if i < kinds.len() { kinds.get(i) } else { "point" }
+            const t0 = if i < times.len() { times.get(i) } else { "0.0" }
+            const t1 = if i < ends.len() { ends.get(i) } else { t0 }
+            const tg = if i < targets.len() { targets.get(i) } else { "" }
+            const mt = if i < metas.len() { metas.get(i) } else { "" }
+            const sn = if i < snaps.len() { snaps.get(i) } else { "" }
+            const nt = if i < notes.len() { notes.get(i) } else { "" }
+            block = block + `  - Annotation #${ids.get(i)} [${kd}] t=${t0}`
+            if (str_eq(kd, "range")) { block = block + `..${t1}` }
+            block = block + `s`
+            if (str_len(tg) > 0) { block = block + ` target="${tg}"` }
+            if (str_len(mt) > 0) { block = block + ` meta="${mt}"` }
+            if (str_len(sn) > 0) { block = block + ` snapshot="${sn}"` }
+            block = block + `\n    instruction: ${nt}\n`
+            count = count + 1
+        }
+        i = i + 1
+    }
+    if (count == 0) { return "" }
+    return `\nActive Visual/Timeline Annotations (${count}):\n${block}`
+}
+
+export function serialize_annotations_tsv(
+    ids: StringVec,
+    files: StringVec,
+    kinds: StringVec,
+    times: StringVec,
+    ends: StringVec,
+    nxs: StringVec,
+    nys: StringVec,
+    targets: StringVec,
+    metas: StringVec,
+    snaps: StringVec,
+    notes: StringVec,
+    statuses: StringVec
+): string {
+    let out = ""
+    let i: i64 = 0
+    while (i < ids.len()) {
+        out = out + `${clean_tsv(ids.get(i))}\t${clean_tsv(files.get(i))}\t${clean_tsv(kinds.get(i))}\t${clean_tsv(times.get(i))}\t${clean_tsv(ends.get(i))}\t${clean_tsv(nxs.get(i))}\t${clean_tsv(nys.get(i))}\t${clean_tsv(targets.get(i))}\t${clean_tsv(metas.get(i))}\t${clean_tsv(snaps.get(i))}\t${clean_tsv(notes.get(i))}\t${clean_tsv(statuses.get(i))}\n`
+        i = i + 1
+    }
+    return out
+}
+
+export function parse_annotations_tsv(
+    raw: string,
+    ids: StringVec,
+    files: StringVec,
+    kinds: StringVec,
+    times: StringVec,
+    ends: StringVec,
+    nxs: StringVec,
+    nys: StringVec,
+    targets: StringVec,
+    metas: StringVec,
+    snaps: StringVec,
+    notes: StringVec,
+    statuses: StringVec
+): i64 {
+    ids.clear(); files.clear(); kinds.clear(); times.clear(); ends.clear()
+    nxs.clear(); nys.clear(); targets.clear(); metas.clear(); snaps.clear(); notes.clear(); statuses.clear()
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while (i < n) {
+        const line = str_trim(str_split(raw, "\n", i))
+        if (str_len(line) > 0 && str_split_count(line, "\t") >= 12) {
+            ids.push(str_split(line, "\t", 0))
+            files.push(str_split(line, "\t", 1))
+            kinds.push(str_split(line, "\t", 2))
+            times.push(str_split(line, "\t", 3))
+            ends.push(str_split(line, "\t", 4))
+            nxs.push(str_split(line, "\t", 5))
+            nys.push(str_split(line, "\t", 6))
+            targets.push(str_split(line, "\t", 7))
+            metas.push(str_split(line, "\t", 8))
+            snaps.push(str_split(line, "\t", 9))
+            notes.push(str_split(line, "\t", 10))
+            statuses.push(str_split(line, "\t", 11))
+        }
+        i = i + 1
+    }
+    return ids.len()
+}
+
+export function next_annotation_id(ids: StringVec): string {
+    let max_n: i64 = 0
+    let i: i64 = 0
+    while (i < ids.len()) {
+        const n = parse_i64(ids.get(i))
+        if (n > max_n) { max_n = n }
+        i = i + 1
+    }
+    return to_string(max_n + 1)
+}

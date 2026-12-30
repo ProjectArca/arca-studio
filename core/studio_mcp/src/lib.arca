@@ -8,7 +8,7 @@ import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as f
 import { McpToolDef, initialize_result, tools_list_result, tool_text_result } from "mcp"
 import { parse as rpc_parse, ok_response, err_response } from "jsonrpc"
 import { len as str_len, eq as str_eq, trim as str_trim, parse_i64 } from "std/string"
-import { arcamotion_available, render_motion_snapshot, generate_motion_sfx, export_arca3d_solid } from "@/services/media_bridge"
+import { arcamotion_available, render_motion_snapshot, generate_motion_sfx, export_arca3d_solid, motion_inspect_json, insert_sfx_cue_into_html } from "@/services/media_bridge"
 
 export function server_name(): string { return "arca-studio-mcp" }
 export function server_version(): string { return "1.2.0" }
@@ -26,6 +26,12 @@ export function register_tools(tools: List<McpToolDef>) {
     add_tool(tools, "studio_spawn_solid", "Generate a precision f64 CSG/SDF solid (0=housing, 1=bevel_box, 2=torus) and export GLB/STL/OBJ", `{"type":"object","properties":{"kind":{"type":"integer"},"format":{"type":"string"},"output":{"type":"string"}},"required":["output"]}`)
     add_tool(tools, "studio_motion_snapshot", "Render a deterministic PNG still via ArcaMotion", `{"type":"object","properties":{"html":{"type":"string"},"time_sec":{"type":"number"},"output":{"type":"string"}},"required":["html","output"]}`)
     add_tool(tools, "studio_motion_sfx", "Generate a procedural 48kHz WAV SFX preset via ArcaMotion", `{"type":"object","properties":{"preset":{"type":"string"},"output":{"type":"string"}},"required":["preset","output"]}`)
+    add_tool(tools, "studio_read_scene", "Read source code of a scene file (HTML/JS) in the workspace", `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`)
+    add_tool(tools, "studio_write_scene", "Write/update a scene file (Three.js, Babylon.js, or ArcaMotion HTML) and auto-reload Arca Studio viewport", `{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`)
+    add_tool(tools, "studio_list_annotations", "List open visual/timeline AI annotations queued in Arca Studio", `{"type":"object","properties":{}}`)
+    add_tool(tools, "studio_resolve_annotation", "Mark an annotation ID as resolved after editing the scene", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`)
+    add_tool(tools, "studio_motion_inspect", "Inspect Motion HTML metadata, audio tracks, and DOM element bounding boxes", `{"type":"object","properties":{"html":{"type":"string"},"time_sec":{"type":"number"}},"required":["html"]}`)
+    add_tool(tools, "studio_add_sfx_cue", "Insert a procedural SFX <audio src='sfx:...'> cue at a specific timestamp in a Motion HTML file", `{"type":"object","properties":{"html":{"type":"string"},"preset":{"type":"string"},"start_sec":{"type":"number"},"duration_sec":{"type":"number"}},"required":["html","preset","start_sec"]}`)
 }
 
 function append_command(ws: string, json_line: string): bool needs { Fs } {
@@ -94,6 +100,46 @@ function dispatch_tool(name: string, args: string, ws: string): string needs { F
         const out = arg_str(args, "output")
         const res = generate_motion_sfx(preset, 1.2, out)
         return `SFX generated -> ${out}\n${res}`
+    }
+    if (str_eq(name, "studio_read_scene")) {
+        const p = arg_str(args, "path")
+        if (!fs_exists(p)) { return `File not found: ${p}` }
+        return fs_read(p)
+    }
+    if (str_eq(name, "studio_write_scene")) {
+        const p = arg_str(args, "path")
+        const content = arg_str(args, "content")
+        const _ok = fs_write(p, content)
+        const _c = append_command(ws, `{"cmd":"reload_scene","path":${json_quote(p)}}`)
+        return `Wrote ${str_len(content)} bytes to ${p} and queued live viewport reload.`
+    }
+    if (str_eq(name, "studio_list_annotations")) {
+        const ap = `${ws}/.arcastudio/annotations.tsv`
+        if (!fs_exists(ap)) { return "No annotations queued." }
+        return fs_read(ap)
+    }
+    if (str_eq(name, "studio_resolve_annotation")) {
+        const id = arg_str(args, "id")
+        const _c = append_command(ws, `{"cmd":"resolve_annotation","id":${json_quote(id)}}`)
+        return `Queued resolution for annotation #${id}`
+    }
+    if (str_eq(name, "studio_motion_inspect")) {
+        const html = arg_str(args, "html")
+        return motion_inspect_json(html, 0.0)
+    }
+    if (str_eq(name, "studio_add_sfx_cue")) {
+        const html = arg_str(args, "html")
+        const preset = arg_str(args, "preset")
+        const st_s = arg_str(args, "start_sec")
+        const du_s = arg_str(args, "duration_sec")
+        const st_t = if str_len(st_s) > 0 { parse_f64(st_s) } else { 0.0 }
+        const du_t = if str_len(du_s) > 0 { parse_f64(du_s) } else { 0.8 }
+        const ok = insert_sfx_cue_into_html(html, preset, st_t, du_t)
+        if (ok) {
+            const _c = append_command(ws, `{"cmd":"reload_scene","path":${json_quote(html)}}`)
+            return `Inserted sfx:${preset} at ${st_t}s into ${html} and queued reload.`
+        }
+        return `Failed to insert SFX cue into ${html}`
     }
     return `Unknown tool: ${name}`
 }

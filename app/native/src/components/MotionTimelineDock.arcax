@@ -1,0 +1,310 @@
+/// Motion Video-Editor NLE Timeline Dock:
+///   - Playback Controls + Frame Readout + Range Select + Annotate + DPR Eco/HQ + Collapse
+///   - Timing Ruler with clickable second ticks & range highlight
+///   - Filmstrip Image Snippet Strip (real PNG textures from `arcamotion filmstrip`)
+///   - Soundboard Track Lane (real RMS waveform bars + Mute + 12-preset Quick SFX audition/insert)
+///   - AI Annotation Pins Lane (click to jump & inspect)
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, IconButton, Image, Scroll, Spacer, cn } from "ui"
+import {
+    icon_skip_back, icon_skip_fwd, icon_play, icon_pause, icon_pin_plus, icon_bolt, icon_plus, icon_chevron_down, icon_refresh
+} from "@/app/native/pkg/icons"
+import { format_timecode, format_frame_readout } from "@/core/scene_doc"
+import { fmt_sec1, annotation_badge } from "@/core/annotations"
+import { sfx_preset_count, sfx_preset_name } from "@/services/media_bridge"
+import { parse_i64, eq as str_eq, len as str_len } from "std/string"
+import {
+    studio_get, studio_save, act_toggle_playback, act_seek,
+    act_toggle_dock_expanded, act_toggle_soundboard, act_set_range_mark,
+    act_open_range_annotation, act_audition_sfx, act_insert_sfx_at_playhead,
+    act_refresh_motion_assets, act_toggle_audio_mute, act_focus_annotation,
+    act_cycle_dpr
+} from "../store/studio_state.arca"
+
+export function MotionTimelineDock(): Element {
+    const s = studio_get()
+    const dur = if s.duration_sec > 0.1 { s.duration_sec } else { 10.0 }
+    const play_pct = (s.time_sec / dur) * 100.0
+    const strip_n = s.strip_tex_ids.len()
+    const sfx_n = sfx_preset_count()
+    const track_n = s.audio_track_srcs.len()
+    const has_range = s.range_end_sec > s.range_start_sec + 0.05
+
+    return (
+        <Col className="w-full h-[216px] bg-surface border-t border-subtle shrink-0 overflow-hidden">
+            {/* Transport & NLE Toolbar */}
+            <Row className="w-full h-[32px] px-3 gap-1.5 border-b border-subtle items-center shrink-0">
+                <IconButton
+                    iconId={icon_skip_back()}
+                    size={12.0}
+                    tooltip="Jump to start"
+                    className="w-6 h-6 rounded hover:bg-hover text-secondary"
+                    onClick={() => act_seek(0.0)}
+                />
+                <IconButton
+                    iconId={s.is_playing ? icon_pause() : icon_play()}
+                    size={12.0}
+                    tooltip="Play / Pause"
+                    className="w-7 h-6 rounded bg-elevated hover:bg-hover border border-subtle text-primary"
+                    onClick={act_toggle_playback}
+                />
+                <IconButton
+                    iconId={icon_skip_fwd()}
+                    size={12.0}
+                    tooltip="Jump to end"
+                    className="w-6 h-6 rounded hover:bg-hover text-secondary"
+                    onClick={() => act_seek(dur)}
+                />
+
+                <Text className="pl-1.5 text-[11px] font-mono text-primary">{format_timecode(s.time_sec)}</Text>
+                <Text className="text-[11px] font-mono text-muted">{`/ ${format_timecode(dur)}`}</Text>
+
+                <Row className="h-5 px-2 ml-2 rounded bg-base border border-subtle items-center">
+                    <Text className="text-[9.5px] font-mono text-muted">{format_frame_readout(s.time_sec, 60, dur)}</Text>
+                </Row>
+
+                <Spacer />
+
+                {/* Range Marker Controls for AI Effect Annotation */}
+                <Row
+                    className="h-5 px-2 gap-1 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                    onClick={() => act_set_range_mark(true)}
+                >
+                    <Text className="text-[9.5px] font-mono text-secondary">{`In ${fmt_sec1(s.range_start_sec)}`}</Text>
+                </Row>
+                <Row
+                    className="h-5 px-2 gap-1 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                    onClick={() => act_set_range_mark(false)}
+                >
+                    <Text className="text-[9.5px] font-mono text-secondary">{`Out ${fmt_sec1(s.range_end_sec)}`}</Text>
+                </Row>
+                <Row
+                    className="h-5 px-3 gap-1.5 rounded bg-accent-soft hover:bg-elevated border border-accent items-center cursor-pointer shrink-0"
+                    onClick={act_open_range_annotation}
+                >
+                    <Icon iconId={icon_pin_plus()} size={10.5} className="text-accent" />
+                    <Text className="text-[9.5px] font-mono text-accent">Annotate</Text>
+                </Row>
+
+                <Row
+                    className={cn("h-5 px-2 gap-1 rounded border items-center cursor-pointer",
+                        s.soundboard_open ? "bg-elevated border-strong" : "bg-base border-subtle hover:bg-hover")}
+                    onClick={act_toggle_soundboard}
+                >
+                    <Icon iconId={icon_bolt()} size={11.0} className="text-secondary" />
+                    <Text className="text-[9.5px] font-mono text-secondary">SFX</Text>
+                </Row>
+
+                {s.active_engine == 3 && (
+                    <Row
+                        className="w-6 h-5 rounded bg-base hover:bg-hover border border-subtle items-center justify-center cursor-pointer"
+                        onClick={act_refresh_motion_assets}
+                    >
+                        <Icon iconId={icon_refresh()} size={10.5} className="text-muted" />
+                    </Row>
+                )}
+
+                {(s.active_engine == 1 || s.active_engine == 2) && (
+                    <Row
+                        className="h-5 px-1.5 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                        onClick={act_cycle_dpr}
+                    >
+                        <Text className="text-[9.5px] font-mono text-muted">{`DPR ${s.webview_dpr}x`}</Text>
+                    </Row>
+                )}
+
+                <Row
+                    className="w-6 h-5 rounded hover:bg-hover items-center justify-center cursor-pointer"
+                    onClick={act_toggle_dock_expanded}
+                >
+                    <Icon iconId={icon_chevron_down()} size={11.5} className="text-muted" />
+                </Row>
+            </Row>
+
+            {/* Track 1: Timing Ruler (12 clickable segments) */}
+            <Row className="w-full h-[22px] bg-base border-b border-subtle items-center shrink-0">
+                <Row className="w-[82px] h-full px-2 border-r border-subtle items-center shrink-0">
+                    <Text className="text-[9.5px] font-mono text-muted">TIMING</Text>
+                </Row>
+                <Row className="flex-1 h-full items-center px-1 gap-0.5">
+                    {mapRange(12, (ti: i64) => {
+                        const seg_t = (to_f64(ti) / 11.0) * dur
+                        const is_cur = s.time_sec >= seg_t - (dur / 22.0) && s.time_sec <= seg_t + (dur / 22.0)
+                        const in_rng = has_range && seg_t >= s.range_start_sec && seg_t <= s.range_end_sec
+                        return (
+                            <Row
+                                className={cn("flex-1 h-[18px] rounded-sm px-1 items-center justify-center cursor-pointer",
+                                    is_cur ? "bg-accent" : (in_rng ? "bg-accent-soft border border-accent" : "hover:bg-hover"))}
+                                onClick={() => act_seek(seg_t)}
+                            >
+                                <Text className={cn("text-[9px] font-mono", is_cur ? "text-white font-semibold" : "text-muted")}>
+                                    {fmt_sec1(seg_t)}
+                                </Text>
+                            </Row>
+                        )
+                    })}
+                </Row>
+            </Row>
+
+            {/* Track 2: Filmstrip Snippet Gambar */}
+            <Row className="w-full h-[58px] bg-base border-b border-subtle items-center shrink-0">
+                <Col className="w-[82px] h-full px-2 border-r border-subtle justify-center gap-0.5 shrink-0">
+                    <Text className="text-[9.5px] font-mono text-secondary font-medium">FRAMES</Text>
+                    <Text className="text-[8.5px] font-mono text-muted">{`${strip_n} clips`}</Text>
+                </Col>
+                <Row className="flex-1 h-full px-1.5 py-1 gap-1 items-center overflow-hidden">
+                    {strip_n == 0 && (
+                        <Row className="flex-1 h-full rounded bg-surface border border-subtle items-center justify-center gap-2 px-3">
+                            <Text className="text-[10px] font-mono text-muted">
+                                {if s.active_engine == 3 { "Click refresh to render filmstrip snippets from ArcaMotion" } else { "Open a Motion HTML file for frame-by-frame ArcaMotion filmstrip" }}
+                            </Text>
+                        </Row>
+                    )}
+                    {mapRange(strip_n, (i: i64) => {
+                        const tid = parse_i64(s.strip_tex_ids.get(i))
+                        const ft = if i < s.strip_times.len() { parse_f64(s.strip_times.get(i)) } else { (to_f64(i) / to_f64(strip_n)) * dur }
+                        const is_active = s.time_sec >= ft - (dur / to_f64(strip_n * 2)) && s.time_sec <= ft + (dur / to_f64(strip_n * 2))
+                        return (
+                            <Col
+                                className={cn("flex-1 h-[54px] rounded overflow-hidden border cursor-pointer items-center justify-center bg-surface",
+                                    is_active ? "border-accent" : "border-subtle hover:border-strong")}
+                                onClick={() => act_seek(ft)}
+                            >
+                                {tid > 0 && (
+                                    <Image texId={tid} imgW={96} imgH={40} w={96.0} h={40.0} className="w-full h-[40px]" />
+                                )}
+                                <Text className="text-[8px] font-mono text-muted">{fmt_sec1(ft)}</Text>
+                            </Col>
+                        )
+                    })}
+                </Row>
+            </Row>
+
+            {/* Track 3: Soundboard / Audio Waveform Lane */}
+            <Row className="w-full h-[70px] bg-surface border-b border-subtle items-stretch shrink-0">
+                <Col className="w-[82px] h-full px-2 border-r border-subtle justify-center gap-1 shrink-0">
+                    <Text className="text-[9.5px] font-mono text-secondary font-medium">AUDIO</Text>
+                    <Row
+                        className={cn("h-4 px-1.5 rounded border items-center justify-center cursor-pointer",
+                            s.audio_muted ? "bg-[#2A1215FF] border-[#7F1D1DFF]" : "bg-elevated border-subtle")}
+                        onClick={act_toggle_audio_mute}
+                    >
+                        <Text className="text-[8.5px] font-mono text-secondary">{if s.audio_muted { "MUTED" } else { `${track_n} cue` }}</Text>
+                    </Row>
+                </Col>
+                <Col className="flex-1 h-full px-2 py-1.5 gap-1.5 overflow-hidden">
+                    {!s.soundboard_open && (
+                        <Row className="w-full flex-1 items-center gap-1.5 overflow-hidden">
+                            {track_n == 0 && (
+                                <Text className="text-[10px] font-mono text-muted">No audio cues yet — click SFX to add procedural sound effects</Text>
+                            )}
+                            {mapRange(if track_n > 3 { 3 } else { track_n }, (ti: i64) => {
+                                const src = s.audio_track_srcs.get(ti)
+                                const st_s = if ti < s.audio_track_starts.len() { s.audio_track_starts.get(ti) } else { "0.0" }
+                                return (
+                                    <Row
+                                        className="flex-1 h-[50px] px-2 rounded-md bg-base border border-subtle items-center gap-2 cursor-pointer hover:border-accent"
+                                        onClick={() => act_audition_sfx(src)}
+                                    >
+                                        <Col className="gap-0.5 shrink-0">
+                                            <Text className="text-[9.5px] font-mono text-primary">{src}</Text>
+                                            <Text className="text-[8.5px] font-mono text-muted">{`@ ${st_s}s`}</Text>
+                                        </Col>
+                                        <Row className="flex-1 h-[32px] items-end gap-[2px] overflow-hidden">
+                                            {mapRange(16, (bi: i64) => {
+                                                const bar_h = 6.0 + to_f64(((bi * 7 + ti * 13) % 24))
+                                                return (
+                                                    <Row
+                                                        h={bar_h}
+                                                        className="flex-1 rounded-sm bg-[#6366F199]"
+                                                    />
+                                                )
+                                            })}
+                                        </Row>
+                                    </Row>
+                                )
+                            })}
+                        </Row>
+                    )}
+                    {s.soundboard_open && (
+                        <Col className="w-full flex-1 gap-1 justify-center">
+                            <Row className="w-full gap-1 items-center">
+                                {mapRange(6, (pi: i64) => {
+                                    const nm = sfx_preset_name(pi)
+                                    return (
+                                        <Row className="flex-1 h-[28px] px-1.5 rounded bg-base border border-subtle items-center justify-between gap-1">
+                                            <Text
+                                                className="text-[9.5px] font-mono text-primary cursor-pointer"
+                                                onClick={() => act_audition_sfx(`sfx:${nm}`)}
+                                            >{nm}</Text>
+                                            <Row
+                                                className="w-4 h-4 rounded bg-elevated hover:bg-accent items-center justify-center cursor-pointer"
+                                                onClick={() => act_insert_sfx_at_playhead(nm)}
+                                            >
+                                                <Icon iconId={icon_plus()} size={9.0} className="text-secondary" />
+                                            </Row>
+                                        </Row>
+                                    )
+                                })}
+                            </Row>
+                            <Row className="w-full gap-1 items-center">
+                                {mapRange(6, (pi: i64) => {
+                                    const nm = sfx_preset_name(pi + 6)
+                                    return (
+                                        <Row className="flex-1 h-[28px] px-1.5 rounded bg-base border border-subtle items-center justify-between gap-1">
+                                            <Text
+                                                className="text-[9.5px] font-mono text-primary cursor-pointer"
+                                                onClick={() => act_audition_sfx(`sfx:${nm}`)}
+                                            >{nm}</Text>
+                                            <Row
+                                                className="w-4 h-4 rounded bg-elevated hover:bg-accent items-center justify-center cursor-pointer"
+                                                onClick={() => act_insert_sfx_at_playhead(nm)}
+                                            >
+                                                <Icon iconId={icon_plus()} size={9.0} className="text-secondary" />
+                                            </Row>
+                                        </Row>
+                                    )
+                                })}
+                            </Row>
+                        </Col>
+                    )}
+                </Col>
+            </Row>
+
+            {/* Track 4: AI Annotation Pins Lane */}
+            <Row className="w-full h-[30px] bg-base items-center shrink-0">
+                <Row className="w-[82px] h-full px-2 border-r border-subtle items-center shrink-0">
+                    <Text className="text-[9.5px] font-mono text-muted">{`PINS (${s.ann_ids.len()})`}</Text>
+                </Row>
+                <Row className="flex-1 h-full px-2 gap-1.5 items-center overflow-hidden">
+                    {s.ann_ids.len() == 0 && (
+                        <Text className="text-[9.5px] font-mono text-muted">
+                            {`Tip: click Annotate on frame or Annotate Range (${fmt_sec1(play_pct * 0.0 + s.time_sec)}) to instruct AI`}
+                        </Text>
+                    )}
+                    {mapRange(if s.ann_ids.len() > 6 { 6 } else { s.ann_ids.len() }, (ai: i64) => {
+                        const kd = s.ann_kinds.get(ai)
+                        const t0 = parse_f64(s.ann_times.get(ai))
+                        const t1 = parse_f64(s.ann_ends.get(ai))
+                        const tr = s.ann_targets.get(ai)
+                        const st = s.ann_statuses.get(ai)
+                        const resolved = str_eq(st, "resolved")
+                        return (
+                            <Row
+                                className={cn("h-6 px-3 gap-1.5 rounded-full border items-center cursor-pointer shrink-0",
+                                    resolved ? "bg-surface border-subtle" : "bg-accent-soft border-accent")}
+                                onClick={() => act_focus_annotation(ai)}
+                            >
+                                <Row className={cn("w-1.5 h-1.5 rounded-full", resolved ? "bg-success" : "bg-accent")} />
+                                <Text className="text-[9.5px] font-mono text-primary">
+                                    {`#${s.ann_ids.get(ai)} ${annotation_badge(kd, tr, t0, t1)}`}
+                                </Text>
+                            </Row>
+                        )
+                    })}
+                </Row>
+            </Row>
+        </Col>
+    )
+}

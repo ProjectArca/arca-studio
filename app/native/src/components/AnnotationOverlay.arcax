@@ -1,0 +1,73 @@
+/// Floating AI Annotation Composer Popover (for Motion DOM elements, 3D raycast picks, and Timeline ranges).
+
+import { Element } from "react"
+import { Col, Row, Text, Icon, Input, Spacer, cn } from "ui"
+import { icon_pin_plus, icon_x, icon_sparkles } from "@/app/native/pkg/icons"
+import { annotation_badge } from "@/core/annotations"
+import {
+    studio_get, studio_save, act_cancel_annotation_draft, act_commit_annotation_draft
+} from "../store/studio_state.arca"
+import { len as str_len } from "std/string"
+
+export function AnnotationComposerPopover(): Element {
+    const s = studio_get()
+    if (!s.ann_draft_open) {
+        return <Row className="w-0 h-0" />
+    }
+    const badge = annotation_badge(s.ann_draft_kind, s.ann_draft_target, s.ann_draft_time, s.ann_draft_end)
+
+    return (
+        <Col className="w-[380px] rounded-xl bg-surface border border-accent p-3 gap-2.5">
+            <Row className="w-full items-center gap-2">
+                <Row className="w-5 h-5 rounded bg-accent-soft items-center justify-center">
+                    <Icon iconId={icon_pin_plus()} size={11.5} className="text-accent" />
+                </Row>
+                <Text className="text-xs font-semibold text-primary">AI Annotation</Text>
+                <Row className="h-4 px-1.5 rounded bg-elevated border border-subtle items-center">
+                    <Text className="text-[9.5px] font-mono text-accent">{badge}</Text>
+                </Row>
+                <Spacer />
+                <Row
+                    className="w-5 h-5 rounded hover:bg-hover items-center justify-center cursor-pointer"
+                    onClick={act_cancel_annotation_draft}
+                >
+                    <Icon iconId={icon_x()} size={11.5} className="text-muted" />
+                </Row>
+            </Row>
+
+            {str_len(s.ann_draft_meta) > 0 && (
+                <Text className="text-[10px] font-mono text-muted">{s.ann_draft_meta}</Text>
+            )}
+
+            <Input
+                value={s.ann_draft_note}
+                placeholder={"e.g. \"di tulisan ini ganti style neon\" or \"di detik ini ganti effect glitch\""}
+                focused={s.focus_id == "ann_note"}
+                className="w-full h-9 px-2.5 rounded-md bg-base border border-strong text-xs text-primary"
+                onClick={() => { const st = studio_get(); st.focus_id = "ann_note"; studio_save(st) }}
+                onChange={(v: string) => { const st = studio_get(); st.ann_draft_note = v; studio_save(st) }}
+                onKeyDown={(key: i64) => {
+                    if (key === 36 || key === 76) {
+                        act_commit_annotation_draft(true)
+                    }
+                }}
+            />
+
+            <Row className="w-full gap-2 justify-end items-center">
+                <Row
+                    className="h-7 px-2.5 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                    onClick={() => act_commit_annotation_draft(false)}
+                >
+                    <Text className="text-[10.5px] text-secondary">Queue Pin</Text>
+                </Row>
+                <Row
+                    className="h-7 px-3 gap-1.5 rounded-md bg-accent hover:bg-elevated items-center cursor-pointer"
+                    onClick={() => act_commit_annotation_draft(true)}
+                >
+                    <Icon iconId={icon_sparkles()} size={11.5} className="text-white" />
+                    <Text className="text-[10.5px] font-medium text-white">Send to Copilot</Text>
+                </Row>
+            </Row>
+        </Col>
+    )
+}

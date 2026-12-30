@@ -1,17 +1,24 @@
-/// Thin Scrubber Timeline Bar (74px) with clickable Annotation Marker.
+/// Timeline Bar router: expands to full Motion NLE Dock (filmstrip, timing, soundboard, pins)
+/// in Motion mode or when toggled, and stays compact 74px in 3D modes.
 
 import { Element } from "react"
 import { Col, Row, Text, Icon, IconButton, ProgressBar, Spacer } from "ui"
-import { icon_skip_back, icon_skip_fwd, icon_play, icon_pause } from "@/app/native/pkg/icons"
+import { icon_skip_back, icon_skip_fwd, icon_play, icon_pause, icon_pin_plus } from "@/app/native/pkg/icons"
 import { format_timecode, format_frame_readout } from "@/core/scene_doc"
-import { studio_get, act_toggle_playback, act_seek } from "../store/studio_state.arca"
+import {
+    studio_get, act_toggle_playback, act_seek, act_toggle_dock_expanded, act_open_range_annotation
+} from "../store/studio_state.arca"
+import { MotionTimelineDock } from "./MotionTimelineDock"
 
 export function TimelineBar(): Element {
     const s = studio_get()
+    if (s.dock_expanded || s.active_mode == 2 || s.active_engine == 3) {
+        return <MotionTimelineDock />
+    }
     const pct = if s.duration_sec > 0.0 { s.time_sec / s.duration_sec } else { 0.0 }
 
     return (
-        <Col className="w-full h-[74px] px-3.5 py-2.5 bg-surface border-t border-subtle justify-between shrink-0">
+        <Col className="w-full h-[72px] px-3.5 py-2 pb-3 bg-surface border-t border-subtle justify-between shrink-0">
             {/* Scrubber Track */}
             <Row
                 className="w-full h-3 items-center cursor-pointer"
@@ -50,11 +57,18 @@ export function TimelineBar(): Element {
                 <Spacer />
 
                 <Row
-                    className="h-5 px-2 gap-1.5 rounded bg-elevated hover:bg-hover border border-subtle items-center cursor-pointer"
-                    onClick={() => act_seek(s.pin_time_sec)}
+                    className="h-5 px-2 gap-1 rounded bg-elevated hover:bg-hover border border-subtle items-center cursor-pointer"
+                    onClick={act_open_range_annotation}
                 >
-                    <Row className="w-1.5 h-1.5 rounded-full bg-accent" />
-                    <Text className="text-[10px] font-mono text-secondary">{s.pin_label}</Text>
+                    <Icon iconId={icon_pin_plus()} size={11.0} className="text-accent" />
+                    <Text className="text-[9.5px] font-mono text-secondary">Annotate</Text>
+                </Row>
+
+                <Row
+                    className="h-5 px-2 gap-1 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                    onClick={act_toggle_dock_expanded}
+                >
+                    <Text className="text-[9.5px] font-mono text-muted">NLE Dock</Text>
                 </Row>
 
                 <Text className="pl-2 text-[10px] font-mono text-muted">{format_frame_readout(s.time_sec, 60, s.duration_sec)}</Text>

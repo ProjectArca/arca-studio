@@ -6,12 +6,13 @@ import {
     icon_sparkles, icon_cpu, icon_chevron_down, icon_clock, icon_plus,
     icon_check_circle, icon_paperclip, icon_arrow_up, icon_settings, icon_bolt
 } from "@/app/native/pkg/icons"
-import { acp_harness_short, effort_label } from "@/core/acp_bridge"
+import { acp_harness_short, effort_label, extract_fenced_code } from "@/core/acp_bridge"
+import { annotation_badge } from "@/core/annotations"
 import {
     studio_get, studio_save, studio_clamp_scroll, active_file_name, active_model_label,
     project_session_count, studio_open_model_picker, studio_open_settings, studio_open_sessions,
-    studio_set_effort, act_new_session, act_dispatch_prompt,
-    act_toggle_wireframe, act_toggle_particles, act_cycle_lighting
+    studio_set_effort, act_new_session, act_dispatch_prompt, act_apply_agent_code,
+    act_remove_annotation, act_toggle_wireframe, act_toggle_particles, act_cycle_lighting
 } from "../store/studio_state.arca"
 import { eq as str_eq, len as str_len } from "std/string"
 
@@ -128,6 +129,17 @@ export function CopilotPanel(): Element {
                                     className={cn("w-full text-xs", is_user ? "text-primary" : "text-secondary")}
                                     text={s.chat_texts.get(i)}
                                 />
+                                {is_last_agent && !s.acp_running && str_len(extract_fenced_code(s.chat_texts.get(i))) > 0 && (
+                                    <Row className="w-full pt-2 gap-1.5 items-center">
+                                        <Row
+                                            className="h-6 px-2.5 gap-1 rounded-md bg-accent-soft hover:bg-elevated border border-accent items-center cursor-pointer"
+                                            onClick={act_apply_agent_code}
+                                        >
+                                            <Icon iconId={icon_bolt()} size={11.0} className="text-accent" />
+                                            <Text className="text-[10px] font-mono text-accent">Apply Code to Viewport</Text>
+                                        </Row>
+                                    </Row>
+                                )}
                             </Col>
                         </Col>
                     )
@@ -147,6 +159,23 @@ export function CopilotPanel(): Element {
                     </Col>
                 )}
             </Scroll>
+
+            {/* Annotation Attachment Chips */}
+            {s.ann_ids.len() > 0 && (
+                <Row className="w-full px-3 pt-1.5 gap-1 border-t border-subtle items-center overflow-hidden shrink-0">
+                    {mapRange(if s.ann_ids.len() > 3 { 3 } else { s.ann_ids.len() }, (ai: i64) => (
+                        <Row className="h-5 px-2.5 gap-2 rounded bg-accent-soft border border-accent items-center shrink-0">
+                            <Text className="text-[9px] font-mono text-accent">
+                                {`#${s.ann_ids.get(ai)} ${annotation_badge(s.ann_kinds.get(ai), s.ann_targets.get(ai), parse_f64(s.ann_times.get(ai)), parse_f64(s.ann_ends.get(ai)))}`}
+                            </Text>
+                            <Text
+                                className="text-[9px] font-mono text-muted cursor-pointer"
+                                onClick={() => act_remove_annotation(ai)}
+                            >x</Text>
+                        </Row>
+                    ))}
+                </Row>
+            )}
 
             {/* Quick Viewport Chips */}
             <Row className="w-full px-3 pt-2 pb-1.5 gap-1.5 border-t border-subtle shrink-0">

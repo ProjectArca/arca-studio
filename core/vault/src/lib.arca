@@ -28,10 +28,13 @@ export function vault_seed_defaults(
     labels: StringVec
 ) {
     names.clear(); modes.clear(); labels.clear()
+    names.push("Arca_Studio_Launch.html");   modes.push("2"); labels.push("Motion Live")
+    names.push("ThreeJS_Full_Host.html");    modes.push("1"); labels.push("ThreeJS Full")
+    names.push("BabylonJS_Full_Host.html");  modes.push("1"); labels.push("BabylonJS")
     names.push("Kamar_Tidur_Isometrik.js");  modes.push("1"); labels.push("ThreeJS 3D")
     names.push("Pulau_Melayang.js");         modes.push("1"); labels.push("ThreeJS 3D")
     names.push("Tiger_Rocky_Outcrop.js");    modes.push("3"); labels.push("3D Asset")
-    names.push("Arca_Studio_Launch.js");    modes.push("2"); labels.push("Motion")
+    names.push("Arca_Studio_Launch.js");     modes.push("2"); labels.push("Motion")
     names.push("Kinetic_Monolith.js");       modes.push("2"); labels.push("Motion 3D")
     names.push("Torus_Knot.js");             modes.push("1"); labels.push("ThreeJS 3D")
     names.push("Danau_Rumah_Perahu.js");     modes.push("5"); labels.push("Game Env")

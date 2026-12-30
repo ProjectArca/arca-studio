@@ -13,10 +13,10 @@ import { StringVec } from "std/collections"
 import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
 import { current_dir, get as env_get } from "std/env"
 import { now_ms } from "std/time"
-import { get as json_get } from "std/json"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get } from "std/json"
 import {
     len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
-    split as str_split, split_count as str_split_count, parse_i64, to_string
+    ends_with as str_ends_with, split as str_split, split_count as str_split_count, parse_i64, to_string
 } from "std/string"
 import { react_mark_dirty } from "react"
 import { clamp_f64 } from "ui"
@@ -24,7 +24,11 @@ import {
     load_svg_icon, load_svg_icon_str, register_font, request_anim_frame,
     react_win_w, react_win_h, react_scroll_max_y, window_toggle_fullscreen,
     proc_stream_open, proc_stream_has_line, proc_stream_poll_line, proc_stream_status, proc_stream_close,
-    http_stream_open, http_stream_has_line, http_stream_poll_line, http_stream_status, http_stream_error, http_stream_close
+    http_stream_open, http_stream_has_line, http_stream_poll_line, http_stream_status, http_stream_error, http_stream_close,
+    webview_attach_dpr, webview_set_frame, webview_set_visible, webview_set_paused,
+    webview_load_file, webview_eval_js, webview_snapshot_png, webview_has_message,
+    webview_poll_message, webview_destroy,
+    audio_play, audio_stop_all, tex_load_thumb, tex_destroy
 } from "native"
 import {
     NativeViewport, native_metal_available, viewport_attach, viewport_set_frame, viewport_set_visible,
@@ -55,11 +59,19 @@ import {
 import {
     acp_harness_count, acp_harness_name, acp_harness_short, acp_harness_bin,
     effort_label, acp_model_count, acp_model_label, acp_model_id,
-    build_studio_prompt, build_acp_cli_cmd,
+    build_studio_prompt, build_acp_cli_cmd, extract_fenced_code,
     build_chat_endpoint, build_auth_header, build_chat_payload, extract_sse_delta,
     extract_acp_event_text, extract_acp_event_tool, extract_quoted_text
 } from "@/core/acp_bridge"
-import { start_motion_render_mp4, export_arca3d_solid, arcamotion_available } from "@/services/media_bridge"
+import {
+    annotations_to_prompt_block, serialize_annotations_tsv, parse_annotations_tsv,
+    next_annotation_id, fmt_sec1
+} from "@/core/annotations"
+import {
+    start_motion_render_mp4, export_arca3d_solid, arcamotion_available,
+    render_motion_preview_frame, motion_inspect_json, motion_filmstrip_json,
+    start_motion_preview_seq_async, generate_motion_sfx, insert_sfx_cue_into_html
+} from "@/services/media_bridge"
 
 function slot_studio_cell(): i64 { return 91 }
 
@@ -69,8 +81,57 @@ export struct StudioState {
     metal_vp_handle: i64,
     jsc_vm_handle: i64,
     using_native_three: bool,
+    active_engine: i64,        // 0=idle, 1=webview_three, 2=webview_babylon, 3=arcamotion_live, 4=arca3d_native
+    webview_dpr: f64,
     last_metal_render_ms: i64,
     metal_dirty: bool,
+    dock_expanded: bool,
+    soundboard_open: bool,
+    audio_muted: bool,
+    active_audio_handle: i64,
+    range_start_sec: f64,
+    range_end_sec: f64,
+    motion_frame_tex: i64,
+    motion_frame_owned: bool,
+    last_motion_preview_ms: i64,
+    motion_prev_tex_ids: StringVec,
+    motion_prev_proc: i64,
+    motion_prev_dir: string,
+    motion_prev_count: i64,
+    strip_tex_ids: StringVec,
+    strip_times: StringVec,
+    audio_track_srcs: StringVec,
+    audio_track_starts: StringVec,
+    audio_track_wavs: StringVec,
+    audio_track_vols: StringVec,
+    audio_last_t: f64,
+    motion_el_selectors: StringVec,
+    motion_el_texts: StringVec,
+    motion_el_bboxes: StringVec,
+    ann_ids: StringVec,
+    ann_files: StringVec,
+    ann_kinds: StringVec,
+    ann_times: StringVec,
+    ann_ends: StringVec,
+    ann_nxs: StringVec,
+    ann_nys: StringVec,
+    ann_targets: StringVec,
+    ann_metas: StringVec,
+    ann_snaps: StringVec,
+    ann_notes: StringVec,
+    ann_statuses: StringVec,
+    ann_draft_open: bool,
+    ann_draft_kind: string,
+    ann_draft_time: f64,
+    ann_draft_end: f64,
+    ann_draft_nx: f64,
+    ann_draft_ny: f64,
+    ann_draft_target: string,
+    ann_draft_meta: string,
+    ann_draft_snap: string,
+    ann_draft_note: string,
+    last_watch_ms: i64,
+    watched_file_len: i64,
     studio_root: string,
     project_dir: string,
     active_project: string,
@@ -206,8 +267,57 @@ export function studio_init_empty(): StudioState {
         metal_vp_handle: 0,
         jsc_vm_handle: 0,
         using_native_three: false,
+        active_engine: 0,
+        webview_dpr: 1.0,
         last_metal_render_ms: 0,
         metal_dirty: false,
+        dock_expanded: false,
+        soundboard_open: false,
+        audio_muted: false,
+        active_audio_handle: 0,
+        range_start_sec: 0.0,
+        range_end_sec: 2.0,
+        motion_frame_tex: 0,
+        motion_frame_owned: false,
+        last_motion_preview_ms: 0,
+        motion_prev_tex_ids: StringVec.new(),
+        motion_prev_proc: -1,
+        motion_prev_dir: "",
+        motion_prev_count: 0,
+        strip_tex_ids: StringVec.new(),
+        strip_times: StringVec.new(),
+        audio_track_srcs: StringVec.new(),
+        audio_track_starts: StringVec.new(),
+        audio_track_wavs: StringVec.new(),
+        audio_track_vols: StringVec.new(),
+        audio_last_t: -1.0,
+        motion_el_selectors: StringVec.new(),
+        motion_el_texts: StringVec.new(),
+        motion_el_bboxes: StringVec.new(),
+        ann_ids: StringVec.new(),
+        ann_files: StringVec.new(),
+        ann_kinds: StringVec.new(),
+        ann_times: StringVec.new(),
+        ann_ends: StringVec.new(),
+        ann_nxs: StringVec.new(),
+        ann_nys: StringVec.new(),
+        ann_targets: StringVec.new(),
+        ann_metas: StringVec.new(),
+        ann_snaps: StringVec.new(),
+        ann_notes: StringVec.new(),
+        ann_statuses: StringVec.new(),
+        ann_draft_open: false,
+        ann_draft_kind: "point",
+        ann_draft_time: 0.0,
+        ann_draft_end: 0.0,
+        ann_draft_nx: 0.5,
+        ann_draft_ny: 0.5,
+        ann_draft_target: "",
+        ann_draft_meta: "",
+        ann_draft_snap: "",
+        ann_draft_note: "",
+        last_watch_ms: 0,
+        watched_file_len: -1,
         studio_root: "/Users/hy4-mac-002/hasdev/personal/arca-studio",
         project_dir: "",
         active_project: "Untitled Project",
@@ -356,6 +466,22 @@ export function active_file_name(s: StudioState): string {
         return s.vault_names.get(s.active_file_idx)
     }
     return "Untitled.scene"
+}
+
+export function active_engine_kind(s: StudioState): string {
+    if (s.active_engine == 1) { return "threejs" }
+    if (s.active_engine == 2) { return "babylonjs" }
+    if (s.active_engine == 3) { return "arcamotion" }
+    if (s.active_engine == 4) { return "arca3d" }
+    return "idle"
+}
+
+export function active_engine_label(s: StudioState): string {
+    if (s.empty_canvas || s.active_engine == 0) { return "Empty Canvas" }
+    if (s.active_engine == 1) { return "Three.js · Drop/File" }
+    if (s.active_engine == 2) { return "Babylon · Drop/File" }
+    if (s.active_engine == 3) { return "ArcaMotion · Live" }
+    return "Native Metal · JSC"
 }
 
 export function is_cli_available(s: StudioState, h: i64): bool {
@@ -547,7 +673,44 @@ export function studio_load_icons(win: i64, root: string) needs { Ui, Fs } {
     if (fs_exists(f_mono)) { const _ok = register_font(f_mono) }
 }
 
-// --- 100% NATIVE Apple Metal + JavaScriptCore + Three.js r188 (ZERO WKWebView / ZERO WebKit!) ---
+// --- Multi-Engine Viewport Router (Drop-per-File WKWebView | Live ArcaMotion 0% WebKit | Native Metal) ---
+function destroy_webview_if_open(s: StudioState): StudioState needs { Ui } {
+    if (s.wv_handle > 0) {
+        webview_destroy(s.wv_handle)
+        s.wv_handle = 0
+    }
+    return s
+}
+
+function destroy_motion_textures_if_open(s: StudioState): StudioState needs { Ui, Process } {
+    if (s.motion_prev_proc >= 0) {
+        proc_stream_close(s.motion_prev_proc)
+        s.motion_prev_proc = -1
+    }
+    if (s.motion_frame_owned && s.motion_frame_tex > 0 && s.win > 0) {
+        tex_destroy(s.win, s.motion_frame_tex)
+    }
+    s.motion_frame_tex = 0
+    s.motion_frame_owned = false
+    let p: i64 = 0
+    while (p < s.motion_prev_tex_ids.len()) {
+        const ptid = parse_i64(s.motion_prev_tex_ids.get(p))
+        if (ptid > 0 && s.win > 0) { tex_destroy(s.win, ptid) }
+        p = p + 1
+    }
+    s.motion_prev_tex_ids.clear()
+    s.motion_prev_count = 0
+    let i: i64 = 0
+    while (i < s.strip_tex_ids.len()) {
+        const tid = parse_i64(s.strip_tex_ids.get(i))
+        if (tid > 0 && s.win > 0) { tex_destroy(s.win, tid) }
+        i = i + 1
+    }
+    s.strip_tex_ids.clear()
+    s.strip_times.clear()
+    return s
+}
+
 function destroy_native_three_if_open(s: StudioState): StudioState needs { Ui, Clock, Fs, Stdio } {
     if (s.jsc_vm_handle > 0) {
         jsc_destroy(JscRuntime { handle: s.jsc_vm_handle })
@@ -562,8 +725,215 @@ function destroy_native_three_if_open(s: StudioState): StudioState needs { Ui, C
     return s
 }
 
-function load_native_scene_script(s: StudioState, script_path: string): StudioState needs { Ui, Clock, Fs, Stdio } {
+function teardown_all_viewports(s_in: StudioState): StudioState needs { Ui, Clock, Fs, Stdio, Process } {
+    let s = s_in
+    audio_stop_all()
+    s.active_audio_handle = 0
+    s = destroy_webview_if_open(s)
+    s = destroy_motion_textures_if_open(s)
+    s = destroy_native_three_if_open(s)
+    s.active_engine = 0
+    return s
+}
+
+function detect_html_engine(path: string): i64 needs { Fs } {
+    if (!fs_exists(path)) { return 1 }
+    const lp = str_lower(path)
+    const raw = str_lower(fs_read(path))
+    // Explicit Babylon.js library usage
+    if (str_contains(raw, "new babylon.") || str_contains(raw, "babylon.engine")
+        || str_contains(raw, "babylon.js") || str_contains(raw, "babylon.min.js")
+        || str_contains(raw, "cdn.babylonjs.com")) {
+        return 2
+    }
+    // Explicit Three.js library usage (avoid false positives from prose words like "three" or "Three.js"!)
+    if (str_contains(raw, "new three.") || str_contains(raw, "three.webglrenderer")
+        || str_contains(raw, "three.scene") || str_contains(raw, "three.iife.js")
+        || str_contains(raw, "three.min.js") || str_contains(raw, "three.module.js")
+        || str_contains(raw, "from 'three'") || str_contains(raw, "from \"three\"")
+        || str_contains(raw, "three/examples") || str_contains(raw, "npm/three")
+        || str_contains(raw, "unpkg.com/three") || str_contains(raw, "libs/three.js")) {
+        return 1
+    }
+    // Motion HTML compositions (ArcaMotion Native 0% WebKit)
+    if (str_contains(lp, "/motion/") || str_contains(raw, "data-duration=") || str_contains(raw, "data-fps=")) {
+        return 3
+    }
+    return 3
+}
+
+function load_motion_preview_at(s_in: StudioState, path: string, sec: f64): StudioState needs { Ui, Fs, Process } {
+    let s = s_in
+    if (s.win <= 0) { return s }
+    // Fast path: zero-latency GPU Metal texture swap from pre-rendered preview sequence!
+    const pn = s.motion_prev_tex_ids.len()
+    if (pn > 1 && s.duration_sec > 0.05) {
+        let idx = to_i64((sec / s.duration_sec) * to_f64(pn - 1) + 0.5)
+        if (idx < 0) { idx = 0 }
+        if (idx >= pn) { idx = pn - 1 }
+        const tid = parse_i64(s.motion_prev_tex_ids.get(idx))
+        if (tid > 0) {
+            if (s.motion_frame_owned && s.motion_frame_tex > 0) {
+                tex_destroy(s.win, s.motion_frame_tex)
+                s.motion_frame_owned = false
+            }
+            s.motion_frame_tex = tid
+            return s
+        }
+    }
+    // Fallback (pause/initial frame before async sequence finishes)
+    if (!arcamotion_available()) { return s }
+    const out_png = "/tmp/arca_studio_motion_frame.png"
+    const _r = render_motion_preview_frame(path, sec, out_png)
+    if (fs_exists(out_png)) {
+        if (s.motion_frame_owned && s.motion_frame_tex > 0) { tex_destroy(s.win, s.motion_frame_tex) }
+        s.motion_frame_tex = tex_load_thumb(s.win, out_png, 640)
+        s.motion_frame_owned = true
+    }
+    return s
+}
+
+function trigger_motion_audio_cues(s: StudioState, prev_t: f64, cur_t: f64) needs { Ui, Fs } {
+    if (s.audio_muted || s.active_engine != 3) { return }
+    let ti: i64 = 0
+    const nt = s.audio_track_wavs.len()
+    while (ti < nt) {
+        const ts = if ti < s.audio_track_starts.len() { parse_f64(s.audio_track_starts.get(ti)) } else { 0.0 }
+        const hit = (prev_t < 0.0 && ts <= cur_t + 0.02) || (prev_t >= 0.0 && ts > prev_t && ts <= cur_t)
+        if (hit) {
+            const wav = s.audio_track_wavs.get(ti)
+            const vol = if ti < s.audio_track_vols.len() { parse_f64(s.audio_track_vols.get(ti)) } else { 0.8 }
+            if (str_len(wav) > 0 && fs_exists(wav)) {
+                const _ah = audio_play(wav, 0.0, vol, false)
+            }
+        }
+        ti = ti + 1
+    }
+}
+
+function populate_motion_assets(s_in: StudioState, path: string): StudioState needs { Ui, Fs, Process } {
+    let s = s_in
+    if (!arcamotion_available()) {
+        studio_log(s, "[arcamotion] Binary not found; cannot inspect/filmstrip")
+        return s
+    }
+    s = destroy_motion_textures_if_open(s)
+    s.audio_track_srcs.clear(); s.audio_track_starts.clear(); s.audio_track_wavs.clear(); s.audio_track_vols.clear()
+    s.audio_last_t = -1.0
+    s.motion_el_selectors.clear(); s.motion_el_texts.clear(); s.motion_el_bboxes.clear()
+
+    // 1. Inspect metadata, audio tracks (with real volume & synthesized WAV paths) & DOM elements
+    const insp = motion_inspect_json(path, s.time_sec)
+    if (str_len(insp) > 0) {
+        const dur_s = str_trim(json_get(insp, "duration"))
+        const dval = parse_f64(dur_s)
+        if (dval > 0.2) { s.duration_sec = dval }
+        const at = json_get(insp, "audioTracks")
+        if (json_is_array(at)) {
+            let i: i64 = 0
+            while (i < json_array_len(at)) {
+                const it = json_array_get(at, i)
+                s.audio_track_srcs.push(str_trim(json_get(it, "src")))
+                s.audio_track_starts.push(str_trim(json_get(it, "startSec")))
+                s.audio_track_wavs.push(str_trim(json_get(it, "wavPath")))
+                const vs = str_trim(json_get(it, "volume"))
+                s.audio_track_vols.push(if str_len(vs) > 0 && !str_eq(vs, "null") { vs } else { "0.8" })
+                i = i + 1
+            }
+        }
+        const els = json_get(insp, "elements")
+        if (json_is_array(els)) {
+            let j: i64 = 0
+            while (j < json_array_len(els) && j < 40) {
+                const el = json_array_get(els, j)
+                const sel = str_trim(json_get(el, "selector"))
+                if (str_len(sel) > 0 && !str_eq(sel, "null")) {
+                    s.motion_el_selectors.push(sel)
+                    s.motion_el_texts.push(str_trim(json_get(el, "text")))
+                    s.motion_el_bboxes.push(`${str_trim(json_get(el, "nx"))},${str_trim(json_get(el, "ny"))},${str_trim(json_get(el, "nw"))},${str_trim(json_get(el, "nh"))}`)
+                }
+                j = j + 1
+            }
+        }
+    }
+
+    // 2. Filmstrip snippet thumbnails (10 frames cached locally)
+    const strip_dir = `${s.project_dir}/.arcastudio/thumbs`
+    const fjson = motion_filmstrip_json(path, 10, 160, strip_dir)
+    if (str_len(fjson) > 0 && s.win > 0) {
+        const frames = json_get(fjson, "frames")
+        if (json_is_array(frames)) {
+            let k: i64 = 0
+            while (k < json_array_len(frames)) {
+                const fr = json_array_get(frames, k)
+                const fp = str_trim(json_get(fr, "path"))
+                const ft = str_trim(json_get(fr, "time"))
+                if (fs_exists(fp)) {
+                    const tid = tex_load_thumb(s.win, fp, 160)
+                    s.strip_tex_ids.push(to_string(tid))
+                    s.strip_times.push(ft)
+                }
+                k = k + 1
+            }
+        }
+    }
+
+    // 3. Initial preview frame
+    s = load_motion_preview_at(s, path, s.time_sec)
+
+    // 4. Kick off non-blocking async 60-frame GPU preview sequence (~640x360, zero lag playback!)
+    if (!s.capture_mode) {
+        const pdir = `${s.project_dir}/.arcastudio/preview`
+        let pcnt = to_i64(s.duration_sec * 5.0 + 0.5)
+        if (pcnt < 24) { pcnt = 24 }
+        if (pcnt > 72) { pcnt = 72 }
+        s.motion_prev_dir = pdir
+        s.motion_prev_count = pcnt
+        s.motion_prev_proc = start_motion_preview_seq_async(path, pcnt, pdir)
+    }
+
+    studio_log(s, `[arcamotion] Live loaded (${s.strip_tex_ids.len()} filmstrip, ${s.audio_track_srcs.len()} audio, ${s.motion_el_selectors.len()} DOM els, caching ${s.motion_prev_count} preview frames)`)
+    return s
+}
+
+function load_webview_scene(s_in: StudioState, html_path: string, eng: i64): StudioState needs { Ui, Fs, Clock, Stdio, Process } {
+    let s = s_in
+    if (s.capture_mode || s.win <= 0) { return s }
+    // Hard drop-per-file: always tear down previous WebView & Metal viewport first!
+    s = teardown_all_viewports(s)
+    const left_w = if s.sidebar_open { 280.0 } else { 0.0 }
+    const right_w = 340.0
+    const top_h = 80.0
+    const bot_h = if s.dock_expanded || s.active_mode == 2 { 216.0 } else { 72.0 }
+    const ww = react_win_w()
+    const wh = react_win_h()
+    const cw = if ww - left_w - right_w > 120.0 { ww - left_w - right_w } else { 760.0 }
+    const ch = if wh - top_h - bot_h > 120.0 { wh - top_h - bot_h } else { 540.0 }
+
+    const wv = webview_attach_dpr(s.win, left_w, top_h, cw, ch, s.webview_dpr)
+    if (wv <= 0) {
+        studio_log(s, "[webview] attach failed")
+        return s
+    }
+    const _ok = webview_load_file(wv, html_path)
+    webview_set_visible(wv, true)
+    s.wv_handle = wv
+    s.active_engine = eng
+    s.active_html_path = html_path
+    s.is_playing = true
+    s.time_sec = 0.0
+    s.last_tick_ms = now_ms()
+    s.watched_file_len = if fs_exists(html_path) { str_len(fs_read(html_path)) } else { -1 }
+    studio_log(s, `[webview] Ephemeral slot=${wv} DPR=${s.webview_dpr}x -> ${html_path}`)
+    return s
+}
+
+function load_native_scene_script(s_in: StudioState, script_path: string): StudioState needs { Ui, Clock, Fs, Stdio, Process } {
+    let s = s_in
     if (s.capture_mode) { return s }
+    // Ensure WebView & Motion textures are fully dropped when switching to native Metal!
+    s = destroy_webview_if_open(s)
+    s = destroy_motion_textures_if_open(s)
     if (!native_metal_available() || !jsc_available()) {
         studio_log(s, "[metal] Metal or JavaScriptCore unavailable")
         return s
@@ -575,7 +945,7 @@ function load_native_scene_script(s: StudioState, script_path: string): StudioSt
     const left_w = if s.sidebar_open { 280.0 } else { 0.0 }
     const right_w = 340.0
     const top_h = 80.0
-    const bot_h = 74.0
+    const bot_h = if s.dock_expanded || s.active_mode == 2 { 216.0 } else { 72.0 }
     const ww = react_win_w()
     const wh = react_win_h()
     const cw = if ww - left_w - right_w > 120.0 { ww - left_w - right_w } else { 760.0 }
@@ -590,7 +960,7 @@ function load_native_scene_script(s: StudioState, script_path: string): StudioSt
         s.metal_vp_handle = vp.handle
     }
     const vp = NativeViewport { handle: s.metal_vp_handle }
-    // CRITICAL: clear previous scene's GPU buffers/textures before loading new mesh IDs (fixes stuck scene switching & VRAM leak!)
+    // CRITICAL: clear previous scene's GPU buffers/textures before loading new mesh IDs
     viewport_clear_scene(vp)
     viewport_set_visible(vp, true)
     const vm = jsc_create(vp)
@@ -610,6 +980,7 @@ function load_native_scene_script(s: StudioState, script_path: string): StudioSt
 
     s.jsc_vm_handle = vm.handle
     s.using_native_three = true
+    s.active_engine = 4
     s.metal_dirty = true
     s.is_playing = true
     s.time_sec = 0.0
@@ -620,52 +991,96 @@ function load_native_scene_script(s: StudioState, script_path: string): StudioSt
     return s
 }
 
-function sync_active_viewport_engine(s: StudioState): StudioState needs { Ui, Clock, Fs, Stdio, Env } {
+function resolve_studio_scene_path(s: StudioState): string needs { Fs } {
+    const fname = active_file_name(s)
+    if (str_len(s.active_html_path) > 0 && fs_exists(s.active_html_path)) {
+        return s.active_html_path
+    }
+    if (str_eq(fname, "Arca_Studio_Launch.html")) {
+        return `${s.studio_root}/motion/arca-studio-launch/index.html`
+    }
+    if (str_eq(fname, "ThreeJS_Full_Host.html")) {
+        return `${s.studio_root}/web/hosts/three_host.html`
+    }
+    if (str_eq(fname, "BabylonJS_Full_Host.html")) {
+        return `${s.studio_root}/web/hosts/babylon_host.html`
+    }
+    const local_repro = `${s.studio_root}/vault/scenes/${fname}`
+    if (fs_exists(local_repro)) { return local_repro }
+    return ""
+}
+
+function sync_active_viewport_engine(s_in: StudioState): StudioState needs { Ui, Clock, Fs, Stdio, Env, Process } {
+    let s = s_in
     if (s.capture_mode) { return s }
     if (s.empty_canvas) {
-        return destroy_native_three_if_open(s)
+        return teardown_all_viewports(s)
     }
-    const fname = active_file_name(s)
-    const local_repro = `${s.studio_root}/vault/scenes/${fname}`
-    if (fs_exists(local_repro)) {
-        return load_native_scene_script(s, local_repro)
-    }
-    if (s.viewing_external_html && str_len(s.active_html_path) > 0) {
-        const js_path = import_html_to_native(s.active_html_path)
-        if (str_len(js_path) > 0) {
-            return load_native_scene_script(s, js_path)
+    const target_path = resolve_studio_scene_path(s)
+    if (str_len(target_path) > 0 && str_ends_with(str_lower(target_path), ".html")) {
+        const eng = detect_html_engine(target_path)
+        if (eng == 3) {
+            // Live ArcaMotion (0% WebKit!)
+            s = teardown_all_viewports(s)
+            s.active_engine = 3
+            s.active_mode = 2
+            s.active_html_path = target_path
+            s.dock_expanded = true
+            s.is_playing = false
+            s.time_sec = 0.0
+            s.watched_file_len = str_len(fs_read(target_path))
+            s = populate_motion_assets(s, target_path)
+            return s
         }
+        return load_webview_scene(s, target_path, eng)
+    }
+    if (str_len(target_path) > 0) {
+        return load_native_scene_script(s, target_path)
     }
     return load_native_scene_script(s, `${s.studio_root}/web/native/studio_three_scene.js`)
 }
 
 export function studio_sync_webview_rect(s: StudioState) needs { Ui } {
-    if (s.win <= 0 || s.metal_vp_handle <= 0) { return }
-    const show = s.center_tab == 0
+    if (s.win <= 0) { return }
+    const show_overlay = s.center_tab == 0
         && !s.empty_canvas
-        && s.using_native_three
         && !s.new_file_modal
         && !s.export_modal
         && !s.mode_menu_open
         && !s.model_picker_open
         && !s.settings_open
         && !s.sessions_modal_open
-    viewport_set_visible(NativeViewport { handle: s.metal_vp_handle }, show)
-    if (show) {
-        const left_w = if s.sidebar_open { 280.0 } else { 0.0 }
-        const right_w = 340.0
-        const top_h = 44.0 + 36.0
-        const bot_h = 74.0
-        const ww = react_win_w()
-        const wh = react_win_h()
-        const cw = if ww - left_w - right_w > 120.0 { ww - left_w - right_w } else { 120.0 }
-        const ch = if wh - top_h - bot_h > 120.0 { wh - top_h - bot_h } else { 120.0 }
-        viewport_set_frame(s.win, NativeViewport { handle: s.metal_vp_handle }, left_w, top_h, cw, ch)
+        && !s.ann_draft_open
+    const left_w = if s.sidebar_open { 280.0 } else { 0.0 }
+    const right_w = 340.0
+    const top_h = 44.0 + 36.0
+    const bot_h = if s.dock_expanded || s.active_mode == 2 || s.active_engine == 3 { 216.0 } else { 72.0 }
+    const ww = react_win_w()
+    const wh = react_win_h()
+    const cw = if ww - left_w - right_w > 120.0 { ww - left_w - right_w } else { 120.0 }
+    const ch = if wh - top_h - bot_h > 120.0 { wh - top_h - bot_h } else { 120.0 }
+
+    if (s.wv_handle > 0) {
+        const wv_show = show_overlay && (s.active_engine == 1 || s.active_engine == 2)
+        webview_set_visible(s.wv_handle, wv_show)
+        if (wv_show) {
+            webview_set_frame(s.win, s.wv_handle, left_w, top_h, cw, ch)
+        }
+    }
+    if (s.metal_vp_handle > 0) {
+        const m_show = show_overlay && s.using_native_three && s.active_engine == 4
+        viewport_set_visible(NativeViewport { handle: s.metal_vp_handle }, m_show)
+        if (m_show) {
+            viewport_set_frame(s.win, NativeViewport { handle: s.metal_vp_handle }, left_w, top_h, cw, ch)
+        }
     }
 }
 
-export function studio_eval_js(_js: string) needs { Ui } {
-    // No-op: WKWebView removed completely (100% Native Metal + JSC!)
+export function studio_eval_js(js: string) needs { Ui } {
+    const s = studio_get()
+    if (s.wv_handle > 0) {
+        webview_eval_js(s.wv_handle, js)
+    }
 }
 
 export function studio_init(win: i64, capture_mode: bool) needs { Ui, Fs, Env, Process } {
@@ -684,14 +1099,38 @@ export function studio_init(win: i64, capture_mode: bool) needs { Ui, Fs, Env, P
 
     studio_load_icons(win, s.studio_root)
 
-    // Load ONLY the reproduced real native ForgeADE Vault scenes (`~/.arca-studio/vault.tsv`)!
+    // Load Vault items (`~/.arca-studio/vault.tsv`) + ensure full-feature host entries exist!
     const _vn = vault_load(s.vault_names, s.vault_modes, s.vault_labels)
     let vi: i64 = 0
     while (vi < s.vault_names.len()) {
         s.vault_paths.push("")
         vi = vi + 1
     }
+    let has_launch_html = false
+    let has_three_host = false
+    let has_babylon_host = false
+    let ci: i64 = 0
+    while (ci < s.vault_names.len()) {
+        const vn = s.vault_names.get(ci)
+        if (str_eq(vn, "Arca_Studio_Launch.html")) { has_launch_html = true }
+        if (str_eq(vn, "ThreeJS_Full_Host.html")) { has_three_host = true }
+        if (str_eq(vn, "BabylonJS_Full_Host.html")) { has_babylon_host = true }
+        ci = ci + 1
+    }
+    if (!has_launch_html) { s.vault_names.push("Arca_Studio_Launch.html"); s.vault_modes.push("2"); s.vault_labels.push("Motion Live"); s.vault_paths.push(`${s.studio_root}/motion/arca-studio-launch/index.html`) }
+    if (!has_three_host) { s.vault_names.push("ThreeJS_Full_Host.html"); s.vault_modes.push("1"); s.vault_labels.push("ThreeJS Full"); s.vault_paths.push(`${s.studio_root}/web/hosts/three_host.html`) }
+    if (!has_babylon_host) { s.vault_names.push("BabylonJS_Full_Host.html"); s.vault_modes.push("1"); s.vault_labels.push("BabylonJS"); s.vault_paths.push(`${s.studio_root}/web/hosts/babylon_host.html`) }
     const f_added: i64 = 0
+
+    // Load saved AI annotations
+    const ann_path = `${s.project_dir}/.arcastudio/annotations.tsv`
+    if (fs_exists(ann_path)) {
+        const _an = parse_annotations_tsv(
+            fs_read(ann_path), s.ann_ids, s.ann_files, s.ann_kinds, s.ann_times,
+            s.ann_ends, s.ann_nxs, s.ann_nys, s.ann_targets, s.ann_metas,
+            s.ann_snaps, s.ann_notes, s.ann_statuses
+        )
+    }
 
     // Load real session history from disk (never mock chat!)
     const nsess = sessions_load(s.sess_ids, s.sess_projects, s.sess_modes, s.sess_files, s.sess_titles, s.sess_counts, s.sess_updated)
@@ -737,8 +1176,8 @@ export function studio_init(win: i64, capture_mode: bool) needs { Ui, Fs, Env, P
     studio_save(s)
 }
 
-export function studio_setup_capture(scene: string) needs { Ui, Fs, Env } {
-    const s = studio_get()
+export function studio_setup_capture(scene: string) needs { Ui, Fs, Env, Process } {
+    let s = studio_get()
     if (str_eq(scene, "presets") || str_eq(scene, "skills")) {
         s.sidebar_tab = 1
     } else if (str_eq(scene, "filtered-mode")) {
@@ -758,6 +1197,35 @@ export function studio_setup_capture(scene: string) needs { Ui, Fs, Env } {
         s.settings_open = true; s.settings_tab = 3
     } else if (str_eq(scene, "settings-vault")) {
         s.settings_open = true; s.settings_tab = 4
+    } else if (str_eq(scene, "motion-dock") || str_eq(scene, "motion-soundboard") || str_eq(scene, "motion-annotate")) {
+        s.empty_canvas = false
+        s.active_mode = 2
+        s.active_engine = 3
+        s.dock_expanded = true
+        s.active_html_path = `${s.studio_root}/motion/arca-studio-launch/index.html`
+        let fi: i64 = 0
+        while (fi < s.vault_names.len()) {
+            if (str_eq(s.vault_names.get(fi), "Arca_Studio_Launch.html")) { s.active_file_idx = fi }
+            fi = fi + 1
+        }
+        s = populate_motion_assets(s, s.active_html_path)
+        s.ann_ids.push("1"); s.ann_files.push(s.active_html_path); s.ann_kinds.push("point")
+        s.ann_times.push("2.8"); s.ann_ends.push("2.8"); s.ann_nxs.push("0.5"); s.ann_nys.push("0.4")
+        s.ann_targets.push("#headline"); s.ann_metas.push("text=ARCA STUDIO"); s.ann_snaps.push("")
+        s.ann_notes.push("ganti style neon gradient"); s.ann_statuses.push("open")
+        if (str_eq(scene, "motion-soundboard")) {
+            s.soundboard_open = true
+        }
+        if (str_eq(scene, "motion-annotate")) {
+            s.viewport_tool = 1
+            s.ann_draft_open = true
+            s.ann_draft_kind = "range"
+            s.ann_draft_time = 2.0
+            s.ann_draft_end = 3.8
+            s.ann_draft_target = "#headline"
+            s.ann_draft_meta = "range 2.0s–3.8s · text=\"ARCA STUDIO\""
+            s.ann_draft_note = "di detik ini ganti effect glitch + tambah sfx:impact"
+        }
     }
     studio_save(s)
 }
@@ -771,7 +1239,7 @@ export function act_toggle_fullscreen() needs { Ui } {
 }
 
 // --- Session Management Actions ---
-export function act_new_session() needs { Ui, Fs, Env, Clock, Stdio } {
+export function act_new_session() needs { Ui, Fs, Env, Clock, Stdio, Process } {
     let s = studio_get()
     s = create_new_session_in(s, s.active_project, active_file_name(s), s.active_mode, true)
     s.sessions_modal_open = false
@@ -963,7 +1431,7 @@ export function act_import_forge_vault() needs { Ui, Fs, Env, Process } {
 }
 
 // --- Viewport / Mode Filter / Vault Actions ---
-export function studio_return_to_host() needs { Ui, Fs, Clock, Stdio, Env } {
+export function studio_return_to_host() needs { Ui, Fs, Clock, Stdio, Env, Process } {
     let s = studio_get()
     s.viewing_external_html = false
     s.active_html_path = ""
@@ -971,7 +1439,7 @@ export function studio_return_to_host() needs { Ui, Fs, Clock, Stdio, Env } {
     studio_save(s)
 }
 
-export function act_select_mode(m: i64) needs { Ui, Fs, Clock, Stdio, Env } {
+export function act_select_mode(m: i64) needs { Ui, Fs, Clock, Stdio, Env, Process } {
     let s = studio_get()
     s.active_mode = m
     s.vault_filter_mode = m
@@ -995,7 +1463,7 @@ export function act_clear_vault_mode_filter() needs { Ui } {
     studio_save(s)
 }
 
-export function act_select_vault_file(idx: i64) needs { Ui, Fs, Clock, Stdio, Env } {
+export function act_select_vault_file(idx: i64) needs { Ui, Fs, Clock, Stdio, Env, Process } {
     let s = studio_get()
     if (idx < 0 || idx >= s.vault_names.len()) { return }
     s.active_file_idx = idx
@@ -1009,20 +1477,20 @@ export function act_select_vault_file(idx: i64) needs { Ui, Fs, Clock, Stdio, En
         s.active_html_path = ext_path
         s.empty_canvas = false
         s = sync_active_viewport_engine(s)
-        s = studio_toast(s, `Imported Native Metal: ${s.vault_names.get(idx)}`)
+        s = studio_toast(s, `${active_engine_label(s)}: ${s.vault_names.get(idx)}`)
     } else {
         s.viewing_external_html = false
         s.active_html_path = ""
         s.empty_canvas = false
         const _pf = ensure_project_file(s.project_dir, s.vault_names.get(idx), s.active_mode, s.sign_text)
         s = sync_active_viewport_engine(s)
-        s = studio_toast(s, `Native Metal: ${s.vault_names.get(idx)}`)
+        s = studio_toast(s, `${active_engine_label(s)}: ${s.vault_names.get(idx)}`)
     }
     studio_save(s)
 }
 
 /// Creating a New Project / File starts with a clean EMPTY CANVAS (0 MB WebKit, 0 MB WebGL!)
-export function act_create_vault_file() needs { Ui, Fs, Env, Clock, Stdio } {
+export function act_create_vault_file() needs { Ui, Fs, Env, Clock, Stdio, Process } {
     let s = studio_get()
     const m = s.new_file_mode
     const raw = str_trim(s.new_file_name)
@@ -1051,7 +1519,7 @@ export function act_create_vault_file() needs { Ui, Fs, Env, Clock, Stdio } {
     studio_save(s)
 }
 
-export function act_toggle_playback() needs { Ui, Clock, Fs, Stdio, Env } {
+export function act_toggle_playback() needs { Ui, Clock, Fs, Stdio, Env, Process } {
     let s = studio_get()
     if (s.empty_canvas) {
         s.empty_canvas = false
@@ -1063,16 +1531,259 @@ export function act_toggle_playback() needs { Ui, Clock, Fs, Stdio, Env } {
     if (s.jsc_vm_handle > 0) {
         const _ok = jsc_eval(JscRuntime { handle: s.jsc_vm_handle }, `globalThis.__arcaStudio && globalThis.__arcaStudio.setPlaying && globalThis.__arcaStudio.setPlaying(${if s.is_playing { "true" } else { "false" }});`, "arca:play")
     }
+    if (s.wv_handle > 0) {
+        webview_eval_js(s.wv_handle, `window.__arcaStudio && window.__arcaStudio.setPlaying && window.__arcaStudio.setPlaying(${if s.is_playing { "true" } else { "false" }});`)
+    }
+    if (!s.is_playing) {
+        audio_stop_all()
+        s.audio_last_t = -1.0
+    } else if (s.active_engine == 3) {
+        // Trigger audio cues immediately starting from current playhead (t=0 -> sfx:pad plays right away!)
+        s.audio_last_t = if s.time_sec <= 0.05 { -1.0 } else { s.time_sec - 0.05 }
+        trigger_motion_audio_cues(s, s.audio_last_t, s.time_sec)
+        s.audio_last_t = s.time_sec
+    }
     studio_save(s)
 }
 
-export function act_seek(sec: f64) needs { Ui } {
-    const s = studio_get()
+export function act_seek(sec: f64) needs { Ui, Fs, Process } {
+    let s = studio_get()
     s.time_sec = clamp_f64(sec, 0.0, s.duration_sec)
+    audio_stop_all()
+    s.audio_last_t = -1.0
     if (s.jsc_vm_handle > 0) {
         const _ok = jsc_eval(JscRuntime { handle: s.jsc_vm_handle }, `globalThis.__arcaStudio && globalThis.__arcaStudio.setTime && globalThis.__arcaStudio.setTime(${s.time_sec});`, "arca:seek")
         s.metal_dirty = true
+    } else if (s.active_engine == 3 && str_len(s.active_html_path) > 0) {
+        s = load_motion_preview_at(s, s.active_html_path, s.time_sec)
+        if (s.is_playing) {
+            trigger_motion_audio_cues(s, s.time_sec - 0.05, s.time_sec)
+            s.audio_last_t = s.time_sec
+        }
+    } else if (s.wv_handle > 0) {
+        webview_eval_js(s.wv_handle, `window.__arcaStudio && window.__arcaStudio.setTime && window.__arcaStudio.setTime(${s.time_sec});`)
     }
+    studio_save(s)
+}
+
+function save_annotations_to_disk(s: StudioState) needs { Fs } {
+    const _mk = fs_mkdir_all(`${s.project_dir}/.arcastudio`)
+    const data = serialize_annotations_tsv(
+        s.ann_ids, s.ann_files, s.ann_kinds, s.ann_times, s.ann_ends,
+        s.ann_nxs, s.ann_nys, s.ann_targets, s.ann_metas, s.ann_snaps,
+        s.ann_notes, s.ann_statuses
+    )
+    const _ok = fs_write(`${s.project_dir}/.arcastudio/annotations.tsv`, data)
+}
+
+export function act_toggle_dock_expanded() needs { Ui } {
+    let s = studio_get()
+    s.dock_expanded = !s.dock_expanded
+    studio_save(s)
+}
+
+export function act_toggle_soundboard() needs { Ui } {
+    let s = studio_get()
+    s.soundboard_open = !s.soundboard_open
+    studio_save(s)
+}
+
+export function act_toggle_audio_mute() needs { Ui } {
+    let s = studio_get()
+    s.audio_muted = !s.audio_muted
+    if (s.audio_muted) { audio_stop_all() }
+    studio_save(s)
+}
+
+export function act_set_range_mark(is_start: bool) needs { Ui } {
+    let s = studio_get()
+    if (is_start) {
+        s.range_start_sec = s.time_sec
+        if (s.range_end_sec < s.range_start_sec + 0.1) { s.range_end_sec = clamp_f64(s.range_start_sec + 1.5, 0.0, s.duration_sec) }
+    } else {
+        s.range_end_sec = if s.time_sec > s.range_start_sec + 0.05 { s.time_sec } else { clamp_f64(s.range_start_sec + 1.0, 0.0, s.duration_sec) }
+    }
+    studio_save(s)
+}
+
+export function act_open_range_annotation() needs { Ui, Fs } {
+    let s = studio_get()
+    s.ann_draft_open = true
+    s.ann_draft_kind = "range"
+    s.ann_draft_time = s.range_start_sec
+    s.ann_draft_end = if s.range_end_sec > s.range_start_sec + 0.05 { s.range_end_sec } else { clamp_f64(s.range_start_sec + 1.5, 0.0, s.duration_sec) }
+    s.ann_draft_nx = 0.5
+    s.ann_draft_ny = 0.5
+    s.ann_draft_target = "timeline"
+    s.ann_draft_meta = `range ${fmt_sec1(s.ann_draft_time)} - ${fmt_sec1(s.ann_draft_end)}`
+    s.ann_draft_snap = ""
+    s.ann_draft_note = ""
+    s.focus_id = "ann_note"
+    studio_save(s)
+}
+
+export function act_motion_canvas_pick(nx: f64, ny: f64) needs { Ui, Fs, Process } {
+    let s = studio_get()
+    let target = "frame"
+    let meta = `t=${fmt_sec1(s.time_sec)}`
+    if (nx < 0.0) {
+        const ei = to_i64(ny)
+        if (ei >= 0 && ei < s.motion_el_selectors.len()) {
+            target = s.motion_el_selectors.get(ei)
+            const txt = if ei < s.motion_el_texts.len() { s.motion_el_texts.get(ei) } else { "" }
+            meta = if str_len(txt) > 0 { `text="${txt}"` } else { `selector=${target}` }
+        }
+    } else if (s.motion_el_selectors.len() > 0) {
+        target = s.motion_el_selectors.get(0)
+        meta = `click (${nx}, ${ny}) @ ${fmt_sec1(s.time_sec)}`
+    }
+    const snap = `${s.project_dir}/.arcastudio/ann_${now_ms()}.png`
+    if (s.active_engine == 3 && str_len(s.active_html_path) > 0) {
+        const _r = render_motion_preview_frame(s.active_html_path, s.time_sec, snap)
+    }
+    s.ann_draft_open = true
+    s.ann_draft_kind = "point"
+    s.ann_draft_time = s.time_sec
+    s.ann_draft_end = s.time_sec
+    s.ann_draft_nx = if nx < 0.0 { 0.5 } else { nx }
+    s.ann_draft_ny = if nx < 0.0 { 0.5 } else { ny }
+    s.ann_draft_target = target
+    s.ann_draft_meta = meta
+    s.ann_draft_snap = if fs_exists(snap) { snap } else { "" }
+    s.ann_draft_note = ""
+    s.focus_id = "ann_note"
+    studio_save(s)
+}
+
+export function act_cancel_annotation_draft() needs { Ui } {
+    let s = studio_get()
+    s.ann_draft_open = false
+    s.ann_draft_note = ""
+    s.focus_id = "chat"
+    studio_save(s)
+}
+
+export function act_commit_annotation_draft(send_now: bool) needs { Ui, Process, Fs, Net, Env, Clock, Stdio } {
+    let s = studio_get()
+    const note = str_trim(s.ann_draft_note)
+    if (str_len(note) == 0) {
+        s = studio_toast(s, "Type an annotation instruction first")
+        studio_save(s)
+        return
+    }
+    const nid = next_annotation_id(s.ann_ids)
+    s.ann_ids.push(nid)
+    s.ann_files.push(resolve_studio_scene_path(s))
+    s.ann_kinds.push(s.ann_draft_kind)
+    s.ann_times.push(to_string(to_i64(s.ann_draft_time * 10.0 + 0.5) / 10))
+    s.ann_ends.push(to_string(to_i64(s.ann_draft_end * 10.0 + 0.5) / 10))
+    s.ann_nxs.push(`${s.ann_draft_nx}`)
+    s.ann_nys.push(`${s.ann_draft_ny}`)
+    s.ann_targets.push(s.ann_draft_target)
+    s.ann_metas.push(s.ann_draft_meta)
+    s.ann_snaps.push(s.ann_draft_snap)
+    s.ann_notes.push(note)
+    s.ann_statuses.push("open")
+    save_annotations_to_disk(s)
+    s.ann_draft_open = false
+    s.ann_draft_note = ""
+    s.focus_id = "chat"
+    s = studio_toast(s, `Pinned annotation #${nid}`)
+    studio_save(s)
+    if (send_now) {
+        act_dispatch_prompt(`Apply annotation #${nid} (${s.ann_draft_target} @ ${fmt_sec1(s.ann_draft_time)}): ${note}`)
+    }
+}
+
+export function act_focus_annotation(idx: i64) needs { Ui, Fs, Process } {
+    let s = studio_get()
+    if (idx < 0 || idx >= s.ann_ids.len()) { return }
+    const t0 = parse_f64(s.ann_times.get(idx))
+    studio_save(s)
+    act_seek(t0)
+}
+
+export function act_remove_annotation(idx: i64) needs { Ui, Fs } {
+    const s = studio_get()
+    if (idx < 0 || idx >= s.ann_ids.len()) { return }
+    s.ann_statuses.set(idx, "resolved")
+    save_annotations_to_disk(s)
+    studio_save(s)
+}
+
+export function act_audition_sfx(src: string) needs { Ui, Fs, Process } {
+    let s = studio_get()
+    if (s.audio_muted) { return }
+    let wav = src
+    if (str_contains(src, "sfx:")) {
+        const preset = str_split(src, ":", 1)
+        wav = `/tmp/arcamotion-sfx/audition_${preset}.wav`
+        const _g = generate_motion_sfx(preset, 0.85, wav)
+    }
+    if (fs_exists(wav)) {
+        audio_stop_all()
+        s.active_audio_handle = audio_play(wav, 0.0, 0.85, false)
+        s = studio_toast(s, `Playing ${src}`)
+    } else {
+        s = studio_toast(s, `Audio not found: ${src}`)
+    }
+    studio_save(s)
+}
+
+export function act_insert_sfx_at_playhead(preset: string) needs { Ui, Fs, Process } {
+    let s = studio_get()
+    if (s.active_engine != 3 || str_len(s.active_html_path) == 0) {
+        s = studio_toast(s, "Open a Motion HTML file to insert SFX cues")
+        studio_save(s)
+        return
+    }
+    const ok = insert_sfx_cue_into_html(s.active_html_path, preset, s.time_sec, 0.8)
+    if (ok) {
+        s = populate_motion_assets(s, s.active_html_path)
+        s = studio_toast(s, `Added sfx:${preset} @ ${fmt_sec1(s.time_sec)}`)
+    } else {
+        s = studio_toast(s, "Failed to insert SFX cue")
+    }
+    studio_save(s)
+}
+
+export function act_refresh_motion_assets() needs { Ui, Fs, Process } {
+    let s = studio_get()
+    if (s.active_engine == 3 && str_len(s.active_html_path) > 0) {
+        s = populate_motion_assets(s, s.active_html_path)
+        s = studio_toast(s, "ArcaMotion preview & filmstrip refreshed")
+    }
+    studio_save(s)
+}
+
+export function act_cycle_dpr() needs { Ui, Fs, Clock, Stdio, Env, Process } {
+    let s = studio_get()
+    if (s.webview_dpr < 1.2) { s.webview_dpr = 1.5 }
+    else if (s.webview_dpr < 1.8) { s.webview_dpr = 2.0 }
+    else { s.webview_dpr = 1.0 }
+    s = studio_toast(s, `WebView DPR cap -> ${s.webview_dpr}x`)
+    if (s.wv_handle > 0 && str_len(s.active_html_path) > 0) {
+        s = load_webview_scene(s, s.active_html_path, s.active_engine)
+    }
+    studio_save(s)
+}
+
+export function act_apply_agent_code() needs { Ui, Fs, Clock, Stdio, Env, Process } {
+    let s = studio_get()
+    if (s.chat_texts.len() == 0) { return }
+    const last = s.chat_texts.get(s.chat_texts.len() - 1)
+    const code = extract_fenced_code(last)
+    if (str_len(code) == 0) {
+        s = studio_toast(s, "No fenced HTML/JS code block found")
+        studio_save(s)
+        return
+    }
+    const target = if str_len(s.active_html_path) > 0 { s.active_html_path } else { `${s.project_dir}/${active_file_name(s)}` }
+    const _ok = fs_write(target, code)
+    s.active_html_path = target
+    s.empty_canvas = false
+    s = sync_active_viewport_engine(s)
+    s = studio_toast(s, `Applied code -> ${active_file_name(s)}`)
     studio_save(s)
 }
 
@@ -1156,10 +1867,14 @@ export function act_dispatch_prompt(prompt: string) needs { Ui, Process, Fs, Net
         studio_eval_js(`window.arcaStudio && window.arcaStudio.setSignText('${q}');`)
     }
 
+    const ann_block = annotations_to_prompt_block(
+        s.ann_ids, s.ann_kinds, s.ann_times, s.ann_ends,
+        s.ann_targets, s.ann_metas, s.ann_snaps, s.ann_notes, s.ann_statuses
+    )
     const full_prompt = build_studio_prompt(
-        p, active_file_name(s), mode_short(s.active_mode),
-        format_timecode(s.time_sec), s.sign_text,
-        lighting_name(s.lighting_idx), s.wireframe, s.particles
+        p, active_file_name(s), resolve_studio_scene_path(s), mode_short(s.active_mode),
+        active_engine_kind(s), format_timecode(s.time_sec), s.sign_text,
+        lighting_name(s.lighting_idx), s.wireframe, s.particles, ann_block
     )
     s.acp_start_ms = now_ms()
 
@@ -1278,9 +1993,50 @@ export function studio_on_tick(win: i64): bool needs { Ui, Fs, Process, Stdio, N
         s.toast_msg = ""; s.toast_until_ms = 0; dirty = true
     }
 
-    // 1. Native Metal mode (zero WKWebView polling!)
+    // 1. Ephemeral WebView message bridge (console errors & raycast AI annotations)
+    if (s.wv_handle > 0) {
+        let wg: i64 = 0
+        while (webview_has_message(s.wv_handle) && wg < 16) {
+            const msg = str_trim(webview_poll_message(s.wv_handle))
+            const mtype = str_trim(json_get(msg, "type"))
+            if (str_eq(mtype, "console")) {
+                studio_log(s, `[wv:${str_trim(json_get(msg, "level"))}] ${str_trim(json_get(msg, "msg"))}`)
+                dirty = true
+            } else if (str_eq(mtype, "annotate_pick")) {
+                const snap = `${s.project_dir}/.arcastudio/ann3d_${now_ms()}.png`
+                const _ok = webview_snapshot_png(s.wv_handle, snap, 640)
+                s.ann_draft_open = true
+                s.ann_draft_kind = "point"
+                s.ann_draft_time = parse_f64(str_trim(json_get(msg, "timeSec")))
+                s.ann_draft_end = s.ann_draft_time
+                s.ann_draft_nx = parse_f64(str_trim(json_get(msg, "nx")))
+                s.ann_draft_ny = parse_f64(str_trim(json_get(msg, "ny")))
+                s.ann_draft_target = str_trim(json_get(msg, "targetName"))
+                s.ann_draft_meta = str_trim(json_get(msg, "targetMeta"))
+                s.ann_draft_snap = if fs_exists(snap) { snap } else { "" }
+                s.ann_draft_note = ""
+                s.focus_id = "ann_note"
+                dirty = true
+            }
+            wg = wg + 1
+        }
+    }
 
-    // 2. Throttled MCP queue polling (every 500ms instead of 30x/sec -> cuts CPU/allocations!)
+    // 1b. Light auto live-reload watcher when agent edits active HTML file directly on disk
+    if (!s.capture_mode && str_len(s.active_html_path) > 0 && (tnow - s.last_watch_ms) >= 1200) {
+        s.last_watch_ms = tnow
+        if (fs_exists(s.active_html_path)) {
+            const cur_len = str_len(fs_read(s.active_html_path))
+            if (s.watched_file_len >= 0 && cur_len != s.watched_file_len) {
+                s.watched_file_len = cur_len
+                s = sync_active_viewport_engine(s)
+                studio_log(s, `[watch] Auto-reloaded ${active_file_name(s)}`)
+                dirty = true
+            }
+        }
+    }
+
+    // 2. Throttled MCP queue polling (every 500ms)
     if (!s.capture_mode && str_len(s.project_dir) > 0 && (tnow - s.last_mcp_poll_ms) >= 500) {
         s.last_mcp_poll_ms = tnow
         const qpath = `${s.project_dir}/.arcastudio/commands.jsonl`
@@ -1304,6 +2060,24 @@ export function studio_on_tick(win: i64): bool needs { Ui, Fs, Process, Stdio, N
                             studio_eval_js(`window.arcaStudio && window.arcaStudio.setMode(${m});`)
                             dirty = true
                         }
+                    } else if (str_eq(cmd, "reload_scene")) {
+                        const rp = str_trim(json_get(line, "path"))
+                        if (str_len(rp) > 0 && fs_exists(rp)) {
+                            s.active_html_path = rp
+                            s.empty_canvas = false
+                            s = sync_active_viewport_engine(s)
+                            studio_log(s, `[mcp] Reloaded ${rp}`)
+                            dirty = true
+                        }
+                    } else if (str_eq(cmd, "resolve_annotation")) {
+                        const rid = str_trim(json_get(line, "id"))
+                        let ai: i64 = 0
+                        while (ai < s.ann_ids.len()) {
+                            if (str_eq(s.ann_ids.get(ai), rid)) { s.ann_statuses.set(ai, "resolved") }
+                            ai = ai + 1
+                        }
+                        save_annotations_to_disk(s)
+                        dirty = true
                     } else if (str_eq(cmd, "log")) {
                         studio_log(s, str_trim(json_get(line, "msg"))); dirty = true
                     }
@@ -1385,17 +2159,63 @@ export function studio_on_tick(win: i64): bool needs { Ui, Fs, Process, Stdio, N
         }
     }
 
-    // 5. Throttled timeline clock (4 Hz UI repaint -> silky 60 FPS 3D Metal + low CPU!)
+    // 4b. Async ArcaMotion preview sequence collector (loads PNGs to GPU Metal once!)
+    if (s.motion_prev_proc >= 0) {
+        while (proc_stream_has_line(s.motion_prev_proc)) {
+            const _ln = proc_stream_poll_line(s.motion_prev_proc)
+        }
+        const pst = proc_stream_status(s.motion_prev_proc)
+        if (pst != 0) {
+            proc_stream_close(s.motion_prev_proc)
+            s.motion_prev_proc = -1
+            if (s.active_engine == 3 && s.win > 0 && str_len(s.motion_prev_dir) > 0) {
+                s.motion_prev_tex_ids.clear()
+                let fi: i64 = 0
+                while (fi < s.motion_prev_count) {
+                    const num = if fi < 10 { `0${fi}` } else { `${fi}` }
+                    const fp = `${s.motion_prev_dir}/frame_${num}.png`
+                    if (fs_exists(fp)) {
+                        const tid = tex_load_thumb(s.win, fp, 640)
+                        s.motion_prev_tex_ids.push(to_string(tid))
+                    }
+                    fi = fi + 1
+                }
+                s = load_motion_preview_at(s, s.active_html_path, s.time_sec)
+                s = studio_toast(s, `Preview cached (${s.motion_prev_tex_ids.len()} frames · smooth GPU!)`)
+                studio_log(s, `[arcamotion] Cached ${s.motion_prev_tex_ids.len()} Metal preview textures (zero-lag playback)`)
+                dirty = true
+            }
+        }
+    }
+
+    // 5. Smooth timeline clock (zero-lag GPU texture swap + AVFoundation audio cue sync!)
     if (s.is_playing && !s.capture_mode) {
+        if (s.active_engine == 3 && win > 0) {
+            request_anim_frame(win)
+        }
         const dt_ms = tnow - s.last_tick_ms
-        if (dt_ms >= 250) {
+        const step_ms = if s.active_engine == 3 && s.motion_prev_tex_ids.len() > 1 { 40 } else { 200 }
+        if (dt_ms >= step_ms) {
             s.last_tick_ms = tnow
+            let prev_t = s.audio_last_t
             s.time_sec = s.time_sec + (to_f64(dt_ms) / 1000.0)
-            if (s.time_sec > s.duration_sec) { s.time_sec = 0.0 }
+            if (s.time_sec > s.duration_sec) {
+                s.time_sec = 0.0
+                audio_stop_all()
+                prev_t = -1.0
+                s.audio_last_t = -1.0
+            }
+            if (s.active_engine == 3 && str_len(s.active_html_path) > 0) {
+                if (s.motion_prev_tex_ids.len() > 1) {
+                    s = load_motion_preview_at(s, s.active_html_path, s.time_sec)
+                }
+                trigger_motion_audio_cues(s, prev_t, s.time_sec)
+                s.audio_last_t = s.time_sec
+            }
             dirty = true
         }
     }
 
     if (dirty) { studio_save(s) }
-    return dirty || s.acp_running || s.export_proc_handle >= 0
+    return dirty || s.acp_running || s.export_proc_handle >= 0 || s.motion_prev_proc >= 0 || (s.is_playing && s.active_engine == 3)
 }

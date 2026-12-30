@@ -146,14 +146,56 @@ function is_valid(s: string): bool {
 export function build_studio_prompt(
     user_prompt: string,
     file_name: string,
+    file_path: string,
     mode_label: string,
+    engine_kind: string,
     timecode: string,
     sign_text: string,
     lighting: string,
     wireframe: bool,
-    particles: bool
+    particles: bool,
+    annotations_block: string
 ): string {
-    return `[Arca Studio Context | file=${file_name} | mode=${mode_label} | time=${timecode} | sign="${sign_text}" | light="${lighting}" | wireframe=${wireframe} | particles=${particles}]\n${user_prompt}`
+    const contract = if str_eq(engine_kind, "babylonjs") {
+        "Engine Contract (Babylon.js): Implement window.__arcaStudio = { engine:'babylonjs', setPlaying, setTime, setWireframe, setParticles, setLighting, setTool }, window.__arcaDispose() to dispose scene+engine, and emit window.arcaPost({type:'annotate_pick', engine:'babylonjs', nx, ny, targetName, targetMeta, timeSec}) on scene.pick when tool==='annotate'. Name all hero meshes."
+    } else if str_eq(engine_kind, "threejs") {
+        "Engine Contract (Three.js r188 WebGL2/WebGPU): Implement window.__arcaStudio = { engine:'threejs', setPlaying, setTime, setWireframe, setParticles, setLighting, setTool }, window.__arcaDispose() to dispose geometries/materials+forceContextLoss, and emit window.arcaPost({type:'annotate_pick', engine:'threejs', nx, ny, targetName, targetMeta, timeSec}) via THREE.Raycaster when tool==='annotate'. Full PBR, ShaderMaterial GLSL, onBeforeCompile, shadows & post-processing supported."
+    } else if str_eq(engine_kind, "arcamotion") {
+        "Engine Contract (ArcaMotion Native 0% WebKit): Deterministic HTML/CSS3/SVG/Canvas/GSAP composition with <body data-width=\"1920\" data-height=\"1080\" data-fps=\"60\" data-duration=\"...\">. Give key elements explicit id attributes. Supported SFX presets via <audio src=\"sfx:<name>\" data-start=\"...\" data-duration=\"...\" data-volume=\"0.85\">: whoosh, swoosh, pop, click, impact, subdrop, chime, riser, pad, shimmer, glitch, typewriter."
+    } else {
+        "Engine Contract (Arca3D Metal): Zero-GC pure Arca / native Metal scene. Keep draw calls compact."
+    }
+    const fp_part = if str_len(file_path) > 0 { ` | path=${file_path}` } else { "" }
+    return `[Arca Studio Context | file=${file_name}${fp_part} | mode=${mode_label} | engine=${engine_kind} | time=${timecode} | sign="${sign_text}" | light="${lighting}" | wireframe=${wireframe} | particles=${particles}]\n${contract}${annotations_block}\n\nUser Request:\n${user_prompt}`
+}
+
+/// Extract the first fenced ```html or ```js/```javascript code block from an agent reply (for Internal SSE Apply button).
+export function extract_fenced_code(reply: string): string {
+    const markers = ["```html", "```HTML", "```javascript", "```js"]
+    let mi: i64 = 0
+    while (mi < 4) {
+        const mk = if mi == 0 { "```html" } else if mi == 1 { "```HTML" } else if mi == 2 { "```javascript" } else { "```js" }
+        const n = str_len(reply)
+        const mln = str_len(mk)
+        let i: i64 = 0
+        while (i + mln < n) {
+            if (str_eq(str_sub(reply, i, i + mln), mk)) {
+                let start = i + mln
+                while (start < n && !str_eq(str_sub(reply, start, start + 1), "\n")) { start = start + 1 }
+                if (start < n) { start = start + 1 }
+                let j = start
+                while (j + 3 <= n) {
+                    if (str_eq(str_sub(reply, j, j + 3), "```")) {
+                        return str_sub(reply, start, j)
+                    }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+        mi = mi + 1
+    }
+    return ""
 }
 
 export function build_acp_cli_cmd(h: i64, prompt: string, model_id: string, effort_idx: i64): string {
