@@ -427,7 +427,7 @@
       this._synced = true;
     }
     if (this.autoRotate) {
-      this._inner.yaw += (this.autoRotateSpeed || 0.5) * 0.004;
+      this._inner.yaw += (this.autoRotateSpeed || 0.5) * 0.008;
     }
     this._inner.update();
   };

@@ -21,7 +21,7 @@ import {
 import { react_mark_dirty } from "react"
 import { clamp_f64 } from "ui"
 import {
-    load_svg_icon, load_svg_icon_str, register_font,
+    load_svg_icon, load_svg_icon_str, register_font, request_anim_frame,
     react_win_w, react_win_h, react_scroll_max_y, window_toggle_fullscreen,
     proc_stream_open, proc_stream_has_line, proc_stream_poll_line, proc_stream_status, proc_stream_close,
     http_stream_open, http_stream_has_line, http_stream_poll_line, http_stream_status, http_stream_error, http_stream_close
@@ -613,6 +613,7 @@ function load_native_scene_script(s: StudioState, script_path: string): StudioSt
     s.metal_dirty = true
     s.is_playing = true
     s.time_sec = 0.0
+    s.duration_sec = if str_eq(active_file_name(s), "Arca_Studio_Launch.js") { 12.0 } else { if str_eq(active_file_name(s), "Kinetic_Monolith.js") { 16.0 } else { 10.0 } }
     s.last_tick_ms = now_ms()
     s.last_metal_render_ms = now_ms()
     studio_log(s, `[metal] Loaded ${script_path} (vp=${s.metal_vp_handle} vm=${s.jsc_vm_handle} arena=${jsc_arena_used(vm)} B)`)
@@ -1059,14 +1060,19 @@ export function act_toggle_playback() needs { Ui, Clock, Fs, Stdio, Env } {
     s.is_playing = !s.is_playing
     s.last_tick_ms = now_ms()
     s.metal_dirty = true
-    studio_eval_js(`window.arcaStudio && window.arcaStudio.setPlaying(${if s.is_playing { "true" } else { "false" }});`)
+    if (s.jsc_vm_handle > 0) {
+        const _ok = jsc_eval(JscRuntime { handle: s.jsc_vm_handle }, `globalThis.__arcaStudio && globalThis.__arcaStudio.setPlaying && globalThis.__arcaStudio.setPlaying(${if s.is_playing { "true" } else { "false" }});`, "arca:play")
+    }
     studio_save(s)
 }
 
 export function act_seek(sec: f64) needs { Ui } {
     const s = studio_get()
     s.time_sec = clamp_f64(sec, 0.0, s.duration_sec)
-    studio_eval_js(`window.arcaStudio && window.arcaStudio.setTime(${s.time_sec});`)
+    if (s.jsc_vm_handle > 0) {
+        const _ok = jsc_eval(JscRuntime { handle: s.jsc_vm_handle }, `globalThis.__arcaStudio && globalThis.__arcaStudio.setTime && globalThis.__arcaStudio.setTime(${s.time_sec});`, "arca:seek")
+        s.metal_dirty = true
+    }
     studio_save(s)
 }
 
@@ -1230,7 +1236,7 @@ export function act_run_export(kind: i64) needs { Ui, Fs, Process, Stdio } {
     studio_save(s)
 }
 
-export function studio_on_tick(_win: i64): bool needs { Ui, Fs, Process, Stdio, Net, Env, Clock } {
+export function studio_on_tick(win: i64): bool needs { Ui, Fs, Process, Stdio, Net, Env, Clock } {
     let s = studio_get()
     let dirty = false
     const tnow = now_ms()
@@ -1250,8 +1256,12 @@ export function studio_on_tick(_win: i64): bool needs { Ui, Fs, Process, Stdio, 
                 eg = eg + 1
             }
         }
-        const need_frame = s.metal_dirty || (s.is_playing && (tnow - s.last_metal_render_ms) >= 32)
-        if (need_frame && s.center_tab == 0 && !s.model_picker_open && !s.settings_open && !s.sessions_modal_open && !s.new_file_modal && !s.export_modal) {
+        const need_frame = s.metal_dirty || s.is_playing
+        const vp_visible = s.center_tab == 0 && !s.model_picker_open && !s.settings_open && !s.sessions_modal_open && !s.new_file_modal && !s.export_modal
+        if (s.is_playing && vp_visible && win > 0) {
+            request_anim_frame(win)
+        }
+        if (need_frame && vp_visible) {
             s.metal_dirty = false
             s.last_metal_render_ms = tnow
             const _ran = jsc_tick_raf(vm, viewport_time_sec() * 1000.0)
@@ -1375,10 +1385,10 @@ export function studio_on_tick(_win: i64): bool needs { Ui, Fs, Process, Stdio, 
         }
     }
 
-    // 5. Throttled timeline clock (0 UI re-renders when paused!)
+    // 5. Throttled timeline clock (4 Hz UI repaint -> silky 60 FPS 3D Metal + low CPU!)
     if (s.is_playing && !s.capture_mode) {
         const dt_ms = tnow - s.last_tick_ms
-        if (dt_ms >= 120) {
+        if (dt_ms >= 250) {
             s.last_tick_ms = tnow
             s.time_sec = s.time_sec + (to_f64(dt_ms) / 1000.0)
             if (s.time_sec > s.duration_sec) { s.time_sec = 0.0 }
@@ -1387,5 +1397,5 @@ export function studio_on_tick(_win: i64): bool needs { Ui, Fs, Process, Stdio, 
     }
 
     if (dirty) { studio_save(s) }
-    return s.is_playing || s.metal_dirty || s.acp_running || s.export_proc_handle >= 0 || s.toast_until_ms > 0
+    return dirty || s.acp_running || s.export_proc_handle >= 0
 }

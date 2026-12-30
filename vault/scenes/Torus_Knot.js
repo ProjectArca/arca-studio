@@ -90,7 +90,7 @@ material.onBeforeCompile = (shader) => {
   `);
 };
 
-const geo = new THREE.TorusKnotGeometry(1.6, 0.46, 400, 64, 2, 3);
+const geo = new THREE.TorusKnotGeometry(1.6, 0.46, 200, 32, 2, 3);
 const knot = new THREE.Mesh(geo, material);
 knot.position.y = 0.2;
 scene.add(knot);

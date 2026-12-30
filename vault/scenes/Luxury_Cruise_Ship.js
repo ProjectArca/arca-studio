@@ -97,7 +97,7 @@ const oceanUniforms = {
   uCamPos: { value: camera.position }
 };
 
-const oceanGeo = new THREE.PlaneGeometry(900, 900, 220, 220);
+const oceanGeo = new THREE.PlaneGeometry(900, 900, 80, 80);
 oceanGeo.rotateX(-Math.PI / 2);
 
 const oceanMat = new THREE.ShaderMaterial({

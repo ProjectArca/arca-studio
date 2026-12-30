@@ -86,7 +86,7 @@ const waterU = {
   sky: { value: new THREE.Color(0xcfe9f3) }, sunDir: { value: skyU.sunDir.value }, sunColor: { value: skyU.sunColor.value },
   fogColor: { value: scene.fog.color }, fogNear: { value: scene.fog.near }, fogFar: { value: scene.fog.far },
 };
-const waterGeo = new THREE.PlaneGeometry(240, 240, 180, 180); waterGeo.rotateX(-Math.PI/2);
+const waterGeo = new THREE.PlaneGeometry(240, 240, 72, 72); waterGeo.rotateX(-Math.PI/2);
 const water = new THREE.Mesh(waterGeo, new THREE.ShaderMaterial({
   uniforms: waterU, fog:false,
   vertexShader: `
