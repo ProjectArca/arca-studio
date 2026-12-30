@@ -1,0 +1,64 @@
+/// Thin Scrubber Timeline Bar (74px) with clickable Annotation Marker.
+
+import { Element } from "react"
+import { Col, Row, Text, Icon, IconButton, ProgressBar, Spacer } from "ui"
+import { icon_skip_back, icon_skip_fwd, icon_play, icon_pause } from "@/app/native/pkg/icons"
+import { format_timecode, format_frame_readout } from "@/core/scene_doc"
+import { studio_get, act_toggle_playback, act_seek } from "../store/studio_state.arca"
+
+export function TimelineBar(): Element {
+    const s = studio_get()
+    const pct = if s.duration_sec > 0.0 { s.time_sec / s.duration_sec } else { 0.0 }
+
+    return (
+        <Col className="w-full h-[74px] px-3.5 py-2.5 bg-surface border-t border-subtle justify-between shrink-0">
+            {/* Scrubber Track */}
+            <Row
+                className="w-full h-3 items-center cursor-pointer"
+                onClick={() => act_seek(if s.time_sec > 5.0 { 4.2 } else { 7.5 })}
+            >
+                <ProgressBar value={pct} fillColor={0xE4E4E7FF} className="w-full h-2 rounded-full bg-base border border-subtle" />
+            </Row>
+
+            {/* Controls & Timecode */}
+            <Row className="w-full items-center gap-1.5">
+                <IconButton
+                    iconId={icon_skip_back()}
+                    size={13.0}
+                    tooltip="Jump to start"
+                    className="w-6 h-6 rounded hover:bg-hover text-secondary"
+                    onClick={() => act_seek(0.0)}
+                />
+                <IconButton
+                    iconId={s.is_playing ? icon_pause() : icon_play()}
+                    size={13.0}
+                    tooltip="Play / Pause"
+                    className="w-7 h-6 rounded bg-elevated hover:bg-hover border border-subtle text-primary"
+                    onClick={act_toggle_playback}
+                />
+                <IconButton
+                    iconId={icon_skip_fwd()}
+                    size={13.0}
+                    tooltip="Jump to end"
+                    className="w-6 h-6 rounded hover:bg-hover text-secondary"
+                    onClick={() => act_seek(s.duration_sec)}
+                />
+
+                <Text className="pl-2 text-[11px] font-mono text-primary">{format_timecode(s.time_sec)}</Text>
+                <Text className="text-[11px] font-mono text-muted">{`/ ${format_timecode(s.duration_sec)}`}</Text>
+
+                <Spacer />
+
+                <Row
+                    className="h-5 px-2 gap-1.5 rounded bg-elevated hover:bg-hover border border-subtle items-center cursor-pointer"
+                    onClick={() => act_seek(s.pin_time_sec)}
+                >
+                    <Row className="w-1.5 h-1.5 rounded-full bg-accent" />
+                    <Text className="text-[10px] font-mono text-secondary">{s.pin_label}</Text>
+                </Row>
+
+                <Text className="pl-2 text-[10px] font-mono text-muted">{format_frame_readout(s.time_sec, 60, s.duration_sec)}</Text>
+            </Row>
+        </Col>
+    )
+}

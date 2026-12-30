@@ -1,0 +1,15 @@
+# Build artifacts & local caches
+build/
+.arca/
+*.o
+*.a
+*.out
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Local editor/temp files
+*.tmp
+*.swp

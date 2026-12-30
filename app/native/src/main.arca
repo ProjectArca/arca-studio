@@ -1,0 +1,81 @@
+/// Arca Studio v1.2 — Native Apple Metal Desktop Entrypoint (`mount_app_desktop`).
+/// Supports live interactive mode, `--capture-scene <name> <out.png>`, and `--bench-frames <N>`.
+
+import { arg_count, args } from "std/env"
+import { eq as str_eq, parse_i64 } from "std/string"
+import { metal_available, mount_app_desktop, capture_app_desktop_png, bench_app_desktop } from "native"
+import { studio_ui_theme } from "@/app/native/pkg/theme"
+import { App } from "./App"
+import { studio_init, studio_setup_capture, studio_on_tick } from "./store/studio_state.arca"
+
+function main() needs { Ui, Clipboard, Fs, Net, Process, Tty, Stdio, Env, Clock } {
+    if (!metal_available()) {
+        println("[arca-studio] Metal GPU not available.")
+        return
+    }
+
+    let capture_scene = ""
+    let capture_out = ""
+    let bench_frames: i64 = 0
+    let i: i64 = 1
+    while (i < arg_count()) {
+        if (str_eq(args(i), "--capture-scene") && i + 2 < arg_count()) {
+            capture_scene = args(i + 1)
+            capture_out = args(i + 2)
+            i = i + 3
+        } else if (str_eq(args(i), "--bench-frames") && i + 1 < arg_count()) {
+            bench_frames = parse_i64(args(i + 1))
+            i = i + 2
+        } else {
+            i = i + 1
+        }
+    }
+
+    if (capture_scene !== "" && capture_out !== "") {
+        const _ok = capture_app_desktop_png(
+            App,
+            "Arca Studio v1.2",
+            1420,
+            880,
+            capture_out,
+            get_theme: studio_ui_theme,
+            icon_lookup: (_n: string) => -1,
+            on_init: (win: i64) => {
+                studio_init(win, true)
+                studio_setup_capture(capture_scene)
+            }
+        )
+        return
+    }
+
+    if (bench_frames > 0) {
+        const elapsed = bench_app_desktop(
+            App,
+            "Arca Studio v1.2",
+            1420,
+            880,
+            bench_frames,
+            get_theme: studio_ui_theme,
+            icon_lookup: (_n: string) => -1,
+            on_init: (win: i64) => {
+                studio_init(win, true)
+            }
+        )
+        const us = (elapsed * 1000) / bench_frames
+        println(`BENCH: ${bench_frames} frames in ${elapsed} ms (${us} us/frame)`)
+        return
+    }
+
+    mount_app_desktop(
+        App,
+        "Arca Studio v1.2 — Agentic 3D & Motion Workspace",
+        1420,
+        880,
+        get_theme: studio_ui_theme,
+        icon_lookup: (_n: string) => -1,
+        on_init: (win: i64) => {
+            studio_init(win, false)
+        },
+        on_tick: studio_on_tick
+    )
+}

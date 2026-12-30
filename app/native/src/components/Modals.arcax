@@ -1,0 +1,204 @@
+/// Floating Popovers, Modals (ModelPicker, Settings, New File, Export), and non-overlapping Toast Banner.
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Input, Modal, Popover, Spacer, cn } from "ui"
+import {
+    icon_x, icon_download, icon_file_plus, icon_chevron_right, icon_check_circle,
+    icon_gamepad, icon_palette, icon_movie, icon_box, icon_code
+} from "@/app/native/pkg/icons"
+import { mode_name, mode_ext } from "@/core/scene_doc"
+import { studio_get, studio_save, act_select_mode, act_create_vault_file, act_run_export } from "../store/studio_state.arca"
+import { ModelPickerModal } from "./ModelPickerModal"
+import { SettingsModal } from "./SettingsModal"
+import { SessionsModal } from "./SessionsModal"
+
+export function StudioOverlays(): Element {
+    const s = studio_get()
+    return (
+        <>
+            {/* Focus Mode Dropdown Popover */}
+            {s.mode_menu_open && (
+                <Popover
+                    w={276.0}
+                    h={206.0}
+                    left={196.0}
+                    top={46.0}
+                    className="rounded-lg bg-surface border border-strong p-1.5"
+                >
+                    <Col className="w-full gap-0.5">
+                        <Text className="px-2 py-1 text-[10px] font-mono text-muted">FOCUS MODE</Text>
+                        {mapRange(5, (idx: i64) => {
+                            const m = idx + 1
+                            const act = m == s.active_mode
+                            return (
+                                <Row
+                                    className={cn("w-full h-8 px-2 gap-2 rounded-md items-center cursor-pointer",
+                                        act ? "bg-elevated border border-subtle" : "hover:bg-hover border border-transparent")}
+                                    onClick={() => act_select_mode(m)}
+                                >
+                                    <Icon iconId={m == 1 ? icon_palette() : (m == 2 ? icon_movie() : (m == 3 ? icon_box() : (m == 4 ? icon_code() : icon_gamepad())))} size={13.5} className={act ? "text-accent" : "text-muted"} />
+                                    <Text className="flex-1 text-xs text-primary">{mode_name(m)}</Text>
+                                    <Text className="text-[10px] font-mono text-muted">{mode_ext(m)}</Text>
+                                </Row>
+                            )
+                        })}
+                    </Col>
+                </Popover>
+            )}
+
+            {/* ForgeADE-Parity Model & ACP Picker Modal */}
+            <ModelPickerModal />
+
+            {/* Full 5-Tab Config & Importer Modal */}
+            <SettingsModal />
+
+            {/* Project Session History Modal */}
+            <SessionsModal />
+
+            {/* New File Modal */}
+            {s.new_file_modal && (
+                <Modal
+                    open={true}
+                    onBackdropClick={() => { const st = studio_get(); st.new_file_modal = false; studio_save(st) }}
+                >
+                    <Col className="w-[390px] rounded-xl bg-surface border border-strong p-4 gap-3.5">
+                        <Row className="w-full items-center">
+                            <Row className="gap-1.5 items-center">
+                                <Icon iconId={icon_file_plus()} size={15.0} className="text-secondary" />
+                                <Text className="text-[13px] font-semibold text-primary">New Project File</Text>
+                            </Row>
+                            <Spacer />
+                            <Row className="w-6 h-6 rounded hover:bg-hover items-center justify-center cursor-pointer" onClick={() => { const st = studio_get(); st.new_file_modal = false; studio_save(st) }}>
+                                <Icon iconId={icon_x()} size={14.0} className="text-muted" />
+                            </Row>
+                        </Row>
+
+                        <Col className="gap-1">
+                            <Text className="text-[11px] text-muted">Project Name</Text>
+                            <Input
+                                value={s.new_project_name}
+                                placeholder="e.g. Product Launch Reel"
+                                focused={s.focus_id == "new_proj"}
+                                className="w-full h-8 px-2.5 rounded-md bg-base border border-strong text-xs text-primary"
+                                onClick={() => { const st = studio_get(); st.focus_id = "new_proj"; studio_save(st) }}
+                                onChange={(v: string) => { const st = studio_get(); st.new_project_name = v; studio_save(st) }}
+                            />
+                        </Col>
+
+                        <Col className="gap-1">
+                            <Text className="text-[11px] text-muted">Filename (starts with an empty canvas & fresh session)</Text>
+                            <Input
+                                value={s.new_file_name}
+                                placeholder="e.g. Studio_Stage.scene"
+                                focused={s.focus_id == "new_file"}
+                                className="w-full h-8 px-2.5 rounded-md bg-base border border-strong text-xs font-mono text-primary"
+                                onClick={() => { const st = studio_get(); st.focus_id = "new_file"; studio_save(st) }}
+                                onChange={(v: string) => { const st = studio_get(); st.new_file_name = v; studio_save(st) }}
+                            />
+                        </Col>
+
+                        <Col className="gap-1">
+                            <Text className="text-[11px] text-muted">Target Mode</Text>
+                            <Col className="gap-1">
+                                {mapRange(5, (idx: i64) => {
+                                    const m = idx + 1
+                                    const sel = m == s.new_file_mode
+                                    return (
+                                        <Row
+                                            className={cn("h-7 px-2.5 rounded border items-center cursor-pointer",
+                                                sel ? "bg-elevated border-accent" : "bg-base border-subtle hover:bg-hover")}
+                                            onClick={() => { const st = studio_get(); st.new_file_mode = m; studio_save(st) }}
+                                        >
+                                            <Text className="flex-1 text-[11px] text-primary">{mode_name(m)}</Text>
+                                            <Text className="text-[10px] font-mono text-muted">{mode_ext(m)}</Text>
+                                        </Row>
+                                    )
+                                })}
+                            </Col>
+                        </Col>
+
+                        <Row className="w-full justify-end gap-2 pt-1">
+                            <Row className="h-7 px-3 rounded-md items-center cursor-pointer hover:bg-hover" onClick={() => { const st = studio_get(); st.new_file_modal = false; studio_save(st) }}>
+                                <Text className="text-xs text-muted">Cancel</Text>
+                            </Row>
+                            <Row className="h-7 px-3 rounded-md bg-[#E4E4E7FF] items-center cursor-pointer" onClick={act_create_vault_file}>
+                                <Text className="text-xs font-semibold text-[#09090BFF]">Create</Text>
+                            </Row>
+                        </Row>
+                    </Col>
+                </Modal>
+            )}
+
+            {/* Export Modal */}
+            {s.export_modal && (
+                <Modal
+                    open={true}
+                    onBackdropClick={() => { const st = studio_get(); st.export_modal = false; studio_save(st) }}
+                >
+                    <Col className="w-[400px] rounded-xl bg-surface border border-strong p-4 gap-3">
+                        <Row className="w-full items-center">
+                            <Row className="gap-1.5 items-center">
+                                <Icon iconId={icon_download()} size={15.0} className="text-secondary" />
+                                <Text className="text-[13px] font-semibold text-primary">Export Project</Text>
+                            </Row>
+                            <Spacer />
+                            <Row className="w-6 h-6 rounded hover:bg-hover items-center justify-center cursor-pointer" onClick={() => { const st = studio_get(); st.export_modal = false; studio_save(st) }}>
+                                <Icon iconId={icon_x()} size={14.0} className="text-muted" />
+                            </Row>
+                        </Row>
+
+                        <Col className="gap-1.5">
+                            <Row className="p-2.5 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={() => act_run_export(0)}>
+                                <Col className="flex-1 gap-0.5">
+                                    <Text className="text-xs font-medium text-primary">Precision 3D Solid (.glb)</Text>
+                                    <Text className="text-[11px] text-muted">Arca3D f64 CSG/SDF mesh + PBR material</Text>
+                                </Col>
+                                <Icon iconId={icon_chevron_right()} size={14.0} className="text-muted" />
+                            </Row>
+
+                            <Row className="p-2.5 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={() => act_run_export(1)}>
+                                <Col className="flex-1 gap-0.5">
+                                    <Text className="text-xs font-medium text-primary">Watertight CAD Print (.stl)</Text>
+                                    <Text className="text-[11px] text-muted">Binary STL ready for Blender / 3D slicing</Text>
+                                </Col>
+                                <Icon iconId={icon_chevron_right()} size={14.0} className="text-muted" />
+                            </Row>
+
+                            <Row className="p-2.5 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={() => act_run_export(2)}>
+                                <Col className="flex-1 gap-0.5">
+                                    <Text className="text-xs font-medium text-primary">HTML Motion Video (.mp4)</Text>
+                                    <Text className="text-[11px] text-muted">1080p 60FPS native render via ArcaMotion</Text>
+                                </Col>
+                                <Icon iconId={icon_chevron_right()} size={14.0} className="text-muted" />
+                            </Row>
+
+                            <Row className="p-2.5 rounded-md bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={() => act_run_export(3)}>
+                                <Col className="flex-1 gap-0.5">
+                                    <Text className="text-xs font-medium text-primary">Source Bundle (Active Mode)</Text>
+                                    <Text className="text-[11px] text-muted">Arca3D / Three.js / HTML Motion source</Text>
+                                </Col>
+                                <Icon iconId={icon_chevron_right()} size={14.0} className="text-muted" />
+                            </Row>
+                        </Col>
+                    </Col>
+                </Modal>
+            )}
+
+            {/* Toast Banner — positioned top-center so it NEVER overlaps the composer Send button */}
+            {s.toast_msg !== "" && (
+                <Popover
+                    w={290.0}
+                    h={34.0}
+                    left={565.0}
+                    top={50.0}
+                    className="px-3.5 gap-2 rounded-md bg-surface border border-strong items-center"
+                >
+                    <Row className="w-full h-full gap-2 items-center">
+                        <Icon iconId={icon_check_circle()} size={14.0} className="text-success" />
+                        <Text className="text-xs text-primary">{s.toast_msg}</Text>
+                    </Row>
+                </Popover>
+            )}
+        </>
+    )
+}

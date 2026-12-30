@@ -1,0 +1,126 @@
+/// Arca Studio Topbar (44px) — macOS traffic-light safe padding (`pl-[78px]`) + click header to toggle Fullscreen.
+
+import { Element } from "react"
+import { Row, Text, Icon, IconButton } from "ui"
+import {
+    icon_panel_left, icon_brand_logo, icon_gamepad, icon_palette, icon_movie, icon_box, icon_code,
+    icon_chevron_down, icon_play, icon_pause, icon_download, icon_settings, icon_focus
+} from "@/app/native/pkg/icons"
+import { mode_name } from "@/core/scene_doc"
+import {
+    studio_get, studio_save, active_file_name,
+    act_toggle_playback, act_toggle_fullscreen, studio_open_settings
+} from "../store/studio_state.arca"
+
+function mode_icon(m: i64): i64 {
+    if (m == 1) { return icon_palette() }
+    if (m == 2) { return icon_movie() }
+    if (m == 3) { return icon_box() }
+    if (m == 4) { return icon_code() }
+    return icon_gamepad()
+}
+
+export function TopBar(): Element {
+    const s = studio_get()
+    return (
+        <Row className="w-full h-[44px] pl-[78px] pr-3 gap-2.5 items-center bg-surface border-b border-subtle shrink-0">
+            {/* Sidebar Toggle (positioned safely to the right of macOS red/yellow/green dots!) */}
+            <IconButton
+                iconId={icon_panel_left()}
+                size={15.0}
+                tooltip="Toggle Left Sidebar"
+                className="w-7 h-7 rounded-md bg-elevated hover:bg-hover border border-subtle text-secondary shrink-0"
+                onClick={() => { const st = studio_get(); st.sidebar_open = !st.sidebar_open; studio_save(st) }}
+            />
+
+            {/* Brand */}
+            <Row className="gap-2 pl-1 pr-2.5 items-center border-r border-subtle shrink-0">
+                <Icon iconId={icon_brand_logo()} size={16.0} className="text-primary" />
+                <Text className="text-[13px] font-semibold text-primary">Arca Studio</Text>
+                <Row className="h-[18px] px-1.5 rounded bg-elevated border border-subtle items-center">
+                    <Text className="text-[10px] font-mono text-muted">v1.2</Text>
+                </Row>
+            </Row>
+
+            {/* Focus Mode Dropdown Trigger (also filters Vault list!) */}
+            <Row
+                className="h-7 px-2.5 gap-2 rounded-md bg-elevated hover:bg-hover border border-strong items-center cursor-pointer shrink-0"
+                onClick={() => {
+                    const st = studio_get()
+                    st.mode_menu_open = !st.mode_menu_open
+                    st.model_picker_open = false
+                    st.settings_open = false
+                    st.sessions_modal_open = false
+                    studio_save(st)
+                }}
+            >
+                <Icon iconId={mode_icon(s.active_mode)} size={13.5} className="text-accent" />
+                <Text className="text-xs font-medium text-primary">{mode_name(s.active_mode)}</Text>
+                <Icon iconId={icon_chevron_down()} size={12.0} className="text-muted" />
+            </Row>
+
+            {/* Project / File Breadcrumb */}
+            <Row className="gap-1.5 pl-1 items-center shrink-0">
+                <Text className="text-xs font-mono text-muted">/</Text>
+                <Text className="text-xs font-mono text-muted">{s.active_project}</Text>
+                <Text className="text-xs font-mono text-muted">/</Text>
+                <Text className="text-xs font-mono text-secondary font-medium">{active_file_name(s)}</Text>
+            </Row>
+
+            {/* Clickable Header Space -> Toggle Fullscreen! */}
+            <Row
+                className="flex-1 h-full items-center cursor-pointer"
+                onClick={act_toggle_fullscreen}
+            />
+
+            {/* Fullscreen Toggle Button */}
+            <IconButton
+                iconId={icon_focus()}
+                size={13.5}
+                tooltip="Toggle Fullscreen"
+                className="w-7 h-7 rounded-md bg-elevated hover:bg-hover border border-subtle text-secondary shrink-0"
+                onClick={act_toggle_fullscreen}
+            />
+
+            {/* Status Badge */}
+            <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-elevated border border-subtle items-center shrink-0">
+                <Row className={if s.is_playing { "w-1.5 h-1.5 rounded-full bg-success" } else { "w-1.5 h-1.5 rounded-full bg-muted" }} />
+                <Text className="text-[11px] font-mono text-secondary">{if s.empty_canvas { "Idle" } else { if s.is_playing { "Playing" } else { "Paused" } }}</Text>
+            </Row>
+
+            {/* Settings Gear Button */}
+            <IconButton
+                iconId={icon_settings()}
+                size={14.5}
+                tooltip="Configuration (Providers, ACP, MCP, Agent Skills, Vault)"
+                className="w-7 h-7 rounded-md bg-elevated hover:bg-hover border border-subtle text-secondary shrink-0"
+                onClick={() => studio_open_settings(0)}
+            />
+
+            {/* Run / Pause Primary Button */}
+            <Row
+                className="h-7 px-3 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer shrink-0"
+                onClick={act_toggle_playback}
+            >
+                <Icon iconId={s.is_playing ? icon_pause() : icon_play()} size={13.0} className="text-[#09090BFF]" />
+                <Text className="text-xs font-semibold text-[#09090BFF]">{s.is_playing ? "Pause" : "Run"}</Text>
+            </Row>
+
+            {/* Export Button */}
+            <Row
+                className="h-7 px-2.5 gap-1.5 rounded-md bg-elevated hover:bg-hover border border-strong items-center cursor-pointer shrink-0"
+                onClick={() => {
+                    const st = studio_get()
+                    st.export_modal = true
+                    st.model_picker_open = false
+                    st.settings_open = false
+                    st.sessions_modal_open = false
+                    studio_save(st)
+                }}
+            >
+                <Icon iconId={icon_download()} size={13.5} className="text-secondary" />
+                <Text className="text-xs font-medium text-primary">Export</Text>
+            </Row>
+        </Row>
+    )
+}

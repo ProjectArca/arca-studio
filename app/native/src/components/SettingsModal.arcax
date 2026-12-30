@@ -1,0 +1,390 @@
+/// Arca Studio Config & ForgeADE / ArcaMotion Importer Modal (`SettingsModal.arcax`).
+/// 5 Tabs:
+///   0 = Providers     (import `~/.forge-ade/providers_config.json`, masks API keys!)
+///   1 = ACP Harnesses (import `~/.forge-ade/agent-clis.json`, live PATH re-scan)
+///   2 = MCP Servers   (built-in `arca-studio-mcp` + import `~/.forge-ade/mcp_servers.json`)
+///   3 = Agent Skills  (real `SKILL.md` skills — import ArcaMotion 19 + ForgeADE 32)
+///   4 = Vault Import  (real `~/.forge-ade/3d/*.html`, `motion/*.html`, `studio/index.json`)
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Scroll, Spacer, Modal, cn } from "ui"
+import {
+    icon_x, icon_cpu, icon_plug, icon_sparkles, icon_folders, icon_download,
+    icon_refresh, icon_bolt, icon_terminal, icon_check_circle, icon_settings
+} from "@/app/native/pkg/icons"
+import { acp_harness_count, acp_harness_name, acp_harness_bin } from "@/core/acp_bridge"
+import {
+    studio_get, studio_save, studio_clamp_scroll, is_cli_available, installed_cli_count,
+    unique_provider_names, provider_model_count,
+    act_import_forge_providers, act_import_forge_acp, act_rescan_clis,
+    act_import_forge_mcp, act_import_arcamotion_skills, act_import_forge_skills,
+    act_import_forge_vault, act_select_vault_file
+} from "../store/studio_state.arca"
+import { eq as str_eq, len as str_len } from "std/string"
+
+function tab_label(t: i64): string {
+    if (t == 0) { return "Providers" }
+    if (t == 1) { return "ACP Harnesses" }
+    if (t == 2) { return "MCP Servers" }
+    if (t == 3) { return "Agent Skills" }
+    return "Vault Import"
+}
+
+function tab_icon(t: i64): i64 {
+    if (t == 0) { return icon_bolt() }
+    if (t == 1) { return icon_cpu() }
+    if (t == 2) { return icon_plug() }
+    if (t == 3) { return icon_sparkles() }
+    return icon_folders()
+}
+
+function first_url_for_provider(s_names: string, idx: i64): string {
+    const s = studio_get()
+    let i: i64 = 0
+    while (i < s.prov_names.len()) {
+        if (str_eq(s.prov_names.get(i), s_names)) {
+            return s.prov_urls.get(i)
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+function provider_has_key(pname: string): bool {
+    const s = studio_get()
+    let i: i64 = 0
+    while (i < s.prov_names.len()) {
+        if (str_eq(s.prov_names.get(i), pname)) {
+            return str_len(s.prov_keys.get(i)) > 0
+        }
+        i = i + 1
+    }
+    return false
+}
+
+export function SettingsModal(): Element {
+    const s = studio_get()
+    if (!s.settings_open) {
+        return <Row className="w-0 h-0 overflow-hidden" />
+    }
+
+    const pnames = unique_provider_names(s)
+    const tab = s.settings_tab
+
+    return (
+        <Modal
+            open={true}
+            onBackdropClick={() => { const st = studio_get(); st.settings_open = false; studio_save(st) }}
+        >
+            <Col className="w-[780px] h-[540px] rounded-xl bg-surface border border-strong overflow-hidden">
+                {/* Header */}
+                <Row className="w-full h-[46px] px-4 gap-2 bg-base border-b border-subtle items-center shrink-0">
+                    <Icon iconId={icon_settings()} size={15.0} className="text-accent" />
+                    <Text className="text-[13px] font-semibold text-primary">Arca Studio Configuration</Text>
+                    <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center">
+                        <Text className="text-[10px] font-mono text-muted">ForgeADE + ArcaMotion Sync</Text>
+                    </Row>
+                    <Spacer />
+                    <Row
+                        className="w-7 h-7 rounded-md hover:bg-hover items-center justify-center cursor-pointer"
+                        onClick={() => { const st = studio_get(); st.settings_open = false; studio_save(st) }}
+                    >
+                        <Icon iconId={icon_x()} size={14.5} className="text-muted" />
+                    </Row>
+                </Row>
+
+                {/* Body: Left Rail Tabs + Right Content */}
+                <Row className="w-full flex-1 overflow-hidden">
+                    {/* Left Tab Rail */}
+                    <Col className="w-[184px] h-full bg-base border-r border-subtle p-2.5 gap-1 shrink-0">
+                        <Text className="px-2 py-1 text-[9.5px] font-mono text-muted">SETTINGS</Text>
+                        {mapRange(5, (ti: i64) => {
+                            const active = tab == ti
+                            return (
+                                <Row
+                                    className={cn(
+                                        "w-full h-8 px-2.5 gap-2 rounded-md border items-center cursor-pointer",
+                                        active ? "bg-elevated border-accent" : "border-transparent hover:bg-hover"
+                                    )}
+                                    onClick={() => { const st = studio_get(); st.settings_tab = ti; st.settings_scroll_y = 0.0; studio_save(st) }}
+                                >
+                                    <Icon iconId={tab_icon(ti)} size={13.5} className={active ? "text-accent" : "text-muted"} />
+                                    <Text className={cn("flex-1 text-xs font-medium", active ? "text-primary" : "text-secondary")}>
+                                        {tab_label(ti)}
+                                    </Text>
+                                </Row>
+                            )
+                        })}
+                        <Spacer />
+                        <Col className="w-full p-2 rounded-md bg-surface border border-subtle gap-1">
+                            <Text className="text-[9.5px] font-mono text-muted">LIVE INVENTORY</Text>
+                            <Text className="text-[10.5px] font-mono text-secondary">{`${s.prov_models.len()} models · ${installed_cli_count(s)} CLIs`}</Text>
+                            <Text className="text-[10.5px] font-mono text-secondary">{`${s.mcp_names.len()} MCP · ${s.agent_skill_names.len()} skills`}</Text>
+                            <Text className="text-[10.5px] font-mono text-secondary">{`${s.vault_names.len()} vault items`}</Text>
+                        </Col>
+                    </Col>
+
+                    {/* Right Tab Content */}
+                    <Col className="flex-1 h-full bg-surface p-4 gap-3 overflow-hidden">
+                        {/* Tab 0: Providers */}
+                        {tab == 0 && (
+                            <Col className="w-full h-full gap-3 overflow-hidden">
+                                <Row className="w-full items-center gap-2 shrink-0">
+                                    <Col className="flex-1 gap-0.5 pr-2 overflow-hidden">
+                                        <Text className="text-[13px] font-semibold text-primary">LLM Providers</Text>
+                                        <Text className="text-[10.5px] text-muted">Synced from providers_config.json (keys masked).</Text>
+                                    </Col>
+                                    <Row
+                                        className="h-8 px-3 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer shrink-0"
+                                        onClick={act_import_forge_providers}
+                                    >
+                                        <Icon iconId={icon_download()} size={13.0} className="text-[#09090BFF]" />
+                                        <Text className="text-[11px] font-semibold text-[#09090BFF]">Import from ForgeADE</Text>
+                                    </Row>
+                                </Row>
+
+                                <Scroll
+                                    scrollY={s.settings_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.settings_scroll_y = studio_clamp_scroll(st.settings_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 gap-2"
+                                >
+                                    {pnames.len() == 0 && (
+                                        <Row className="w-full p-4 rounded-lg bg-base border border-subtle">
+                                            <Text className="text-xs text-muted">No providers loaded yet. Click Import from ForgeADE above.</Text>
+                                        </Row>
+                                    )}
+                                    {mapRange(pnames.len(), (pi: i64) => {
+                                        const pn = pnames.get(pi)
+                                        const purl = first_url_for_provider(pn, pi)
+                                        const hkey = provider_has_key(pn)
+                                        return (
+                                            <Row className="w-full p-3 gap-3 rounded-lg bg-base border border-subtle items-center">
+                                                <Row className="w-8 h-8 rounded-md bg-elevated border border-subtle items-center justify-center shrink-0">
+                                                    <Icon iconId={icon_bolt()} size={14.0} className="text-success" />
+                                                </Row>
+                                                <Col className="flex-1 gap-0.5 overflow-hidden">
+                                                    <Row className="gap-2 items-center">
+                                                        <Text className="text-xs font-semibold text-primary">{pn}</Text>
+                                                        <Row className="h-4 px-1.5 rounded bg-elevated border border-subtle items-center">
+                                                            <Text className="text-[9.5px] font-mono text-secondary">{`${provider_model_count(s, pn)} ${if provider_model_count(s, pn) == 1 { "model" } else { "models" }}`}</Text>
+                                                        </Row>
+                                                    </Row>
+                                                    <Text className="text-[10.5px] font-mono text-muted">{purl}</Text>
+                                                </Col>
+                                                <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center shrink-0">
+                                                    <Text className={cn("text-[10px] font-mono", hkey ? "text-success" : "text-muted")}>
+                                                        {if hkey { "Key Set" } else { "No Key" }}
+                                                    </Text>
+                                                </Row>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {/* Tab 1: ACP Harnesses */}
+                        {tab == 1 && (
+                            <Col className="w-full h-full gap-3 overflow-hidden">
+                                <Row className="w-full items-center gap-2 shrink-0">
+                                    <Col className="flex-1 gap-0.5">
+                                        <Text className="text-[13px] font-semibold text-primary">ACP Agent Harnesses</Text>
+                                        <Text className="text-[11px] text-muted">Live PATH detection + import ~/.forge-ade/agent-clis.json.</Text>
+                                    </Col>
+                                    <Row
+                                        className="h-8 px-2.5 gap-1.5 rounded-md bg-elevated hover:bg-hover border border-strong items-center cursor-pointer shrink-0"
+                                        onClick={act_rescan_clis}
+                                    >
+                                        <Icon iconId={icon_refresh()} size={13.0} className="text-secondary" />
+                                        <Text className="text-[11px] font-medium text-primary">Re-scan</Text>
+                                    </Row>
+                                    <Row
+                                        className="h-8 px-3 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer shrink-0"
+                                        onClick={act_import_forge_acp}
+                                    >
+                                        <Icon iconId={icon_download()} size={13.0} className="text-[#09090BFF]" />
+                                        <Text className="text-[11px] font-semibold text-[#09090BFF]">Import ACP</Text>
+                                    </Row>
+                                </Row>
+
+                                <Scroll
+                                    scrollY={s.settings_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.settings_scroll_y = studio_clamp_scroll(st.settings_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 gap-1.5"
+                                >
+                                    {mapRange(acp_harness_count() - 1, (idx: i64) => {
+                                        const h = idx + 1
+                                        const ok = is_cli_available(s, h)
+                                        return (
+                                            <Row className="w-full p-2.5 gap-3 rounded-lg bg-base border border-subtle items-center">
+                                                <Row className={cn("w-2 h-2 rounded-full shrink-0", ok ? "bg-success" : "bg-muted")} />
+                                                <Col className="flex-1 gap-0.5">
+                                                    <Text className="text-xs font-medium text-primary">{acp_harness_name(h)}</Text>
+                                                    <Text className="text-[10.5px] font-mono text-muted">{`binary: ${acp_harness_bin(h)}`}</Text>
+                                                </Col>
+                                                <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center shrink-0">
+                                                    <Text className={cn("text-[10px] font-mono", ok ? "text-success" : "text-muted")}>
+                                                        {if ok { "Installed" } else { "Missing" }}
+                                                    </Text>
+                                                </Row>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {/* Tab 2: MCP Servers */}
+                        {tab == 2 && (
+                            <Col className="w-full h-full gap-3 overflow-hidden">
+                                <Row className="w-full items-center gap-2 shrink-0">
+                                    <Col className="flex-1 gap-0.5">
+                                        <Text className="text-[13px] font-semibold text-primary">MCP Servers</Text>
+                                        <Text className="text-[11px] text-muted">Built-in arca-studio-mcp plus imported ForgeADE mcp_servers.json.</Text>
+                                    </Col>
+                                    <Row
+                                        className="h-8 px-3 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer shrink-0"
+                                        onClick={act_import_forge_mcp}
+                                    >
+                                        <Icon iconId={icon_download()} size={13.0} className="text-[#09090BFF]" />
+                                        <Text className="text-[11px] font-semibold text-[#09090BFF]">Import from ForgeADE</Text>
+                                    </Row>
+                                </Row>
+
+                                <Scroll
+                                    scrollY={s.settings_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.settings_scroll_y = studio_clamp_scroll(st.settings_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 gap-1.5"
+                                >
+                                    {mapRange(s.mcp_names.len(), (mi: i64) => {
+                                        const en = str_eq(s.mcp_enabled.get(mi), "true")
+                                        return (
+                                            <Row className="w-full p-2.5 gap-3 rounded-lg bg-base border border-subtle items-center">
+                                                <Icon iconId={icon_plug()} size={13.5} className={en ? "text-success" : "text-muted"} />
+                                                <Col className="flex-1 gap-0.5 overflow-hidden">
+                                                    <Text className="text-xs font-medium text-primary">{s.mcp_names.get(mi)}</Text>
+                                                    <Text className="text-[10.5px] font-mono text-muted">{s.mcp_cmds.get(mi)}</Text>
+                                                </Col>
+                                                <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center shrink-0">
+                                                    <Text className={cn("text-[10px] font-mono", en ? "text-success" : "text-muted")}>
+                                                        {if en { "Enabled" } else { "Disabled" }}
+                                                    </Text>
+                                                </Row>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {/* Tab 3: Agent Skills (SKILL.md — distinct from sidebar Presets!) */}
+                        {tab == 3 && (
+                            <Col className="w-full h-full gap-3 overflow-hidden">
+                                <Row className="w-full items-center gap-2 shrink-0">
+                                    <Col className="flex-1 gap-0.5">
+                                        <Text className="text-[13px] font-semibold text-primary">Agent Skills (SKILL.md)</Text>
+                                        <Text className="text-[11px] text-muted">Agent capabilities for Copilot. Visual scene presets live in the sidebar Presets tab.</Text>
+                                    </Col>
+                                </Row>
+
+                                <Row className="w-full gap-2 shrink-0">
+                                    <Row
+                                        className="h-8 px-3 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer"
+                                        onClick={act_import_arcamotion_skills}
+                                    >
+                                        <Icon iconId={icon_download()} size={13.0} className="text-[#09090BFF]" />
+                                        <Text className="text-[11px] font-semibold text-[#09090BFF]">Import ArcaMotion Skills (19)</Text>
+                                    </Row>
+                                    <Row
+                                        className="h-8 px-3 gap-1.5 rounded-md bg-elevated hover:bg-hover border border-strong items-center cursor-pointer"
+                                        onClick={act_import_forge_skills}
+                                    >
+                                        <Icon iconId={icon_download()} size={13.0} className="text-secondary" />
+                                        <Text className="text-[11px] font-medium text-primary">Import ForgeADE Skills</Text>
+                                    </Row>
+                                </Row>
+
+                                <Scroll
+                                    scrollY={s.settings_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.settings_scroll_y = studio_clamp_scroll(st.settings_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 gap-1.5"
+                                >
+                                    {mapRange(s.agent_skill_names.len(), (si: i64) => {
+                                        const src = s.agent_skill_sources.get(si)
+                                        const is_motion = str_eq(src, "ArcaMotion")
+                                        const is_studio = str_eq(src, "Studio")
+                                        return (
+                                            <Row className="w-full px-3 py-2 gap-2.5 rounded-lg bg-base border border-subtle items-center">
+                                                <Icon iconId={icon_sparkles()} size={12.5} className={is_motion ? "text-accent" : (is_studio ? "text-success" : "text-secondary")} />
+                                                <Text className="flex-1 text-xs font-mono text-primary">{s.agent_skill_names.get(si)}</Text>
+                                                <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center shrink-0">
+                                                    <Text className={cn("text-[9.5px] font-mono",
+                                                        is_motion ? "text-accent" : (is_studio ? "text-success" : "text-secondary"))}>
+                                                        {src}
+                                                    </Text>
+                                                </Row>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {/* Tab 4: Vault Import (real ForgeADE 3D & Motion HTML scenes) */}
+                        {tab == 4 && (
+                            <Col className="w-full h-full gap-3 overflow-hidden">
+                                <Row className="w-full items-center gap-2 shrink-0">
+                                    <Col className="flex-1 gap-0.5 pr-2 overflow-hidden">
+                                        <Text className="text-[13px] font-semibold text-primary">ForgeADE Vault Import</Text>
+                                        <Text className="text-[10.5px] text-muted">Real 3D & Motion HTML from ~/.forge-ade/3d, motion, studio.</Text>
+                                    </Col>
+                                    <Row
+                                        className="h-8 px-3 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer shrink-0"
+                                        onClick={act_import_forge_vault}
+                                    >
+                                        <Icon iconId={icon_download()} size={13.0} className="text-[#09090BFF]" />
+                                        <Text className="text-[11px] font-semibold text-[#09090BFF]">Sync Vault</Text>
+                                    </Row>
+                                </Row>
+
+                                <Scroll
+                                    scrollY={s.settings_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.settings_scroll_y = studio_clamp_scroll(st.settings_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 gap-1.5"
+                                >
+                                    {mapRange(s.vault_names.len(), (vi: i64) => {
+                                        const is_ext = vi < s.vault_paths.len() && str_len(s.vault_paths.get(vi)) > 0
+                                        return (
+                                            <Row
+                                                className="w-full px-3 py-2 gap-2.5 rounded-lg bg-base hover:bg-hover border border-subtle items-center cursor-pointer"
+                                                onClick={() => {
+                                                    const st = studio_get()
+                                                    st.settings_open = false
+                                                    studio_save(st)
+                                                    act_select_vault_file(vi)
+                                                }}
+                                            >
+                                                <Icon iconId={icon_folders()} size={13.0} className={is_ext ? "text-accent" : "text-muted"} />
+                                                <Col className="flex-1 gap-0.5 overflow-hidden">
+                                                    <Text className="text-xs font-medium text-primary">{s.vault_names.get(vi)}</Text>
+                                                    <Text className="text-[10px] font-mono text-muted">
+                                                        {if is_ext { s.vault_paths.get(vi) } else { "Local starter scene" }}
+                                                    </Text>
+                                                </Col>
+                                                <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center shrink-0">
+                                                    <Text className={cn("text-[9.5px] font-mono", is_ext ? "text-accent" : "text-muted")}>
+                                                        {s.vault_labels.get(vi)}
+                                                    </Text>
+                                                </Row>
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+                    </Col>
+                </Row>
+            </Col>
+        </Modal>
+    )
+}

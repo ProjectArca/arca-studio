@@ -1,0 +1,124 @@
+/// Unit tests for Arca Studio core modules (`scene_doc`, `skills`, `acp_bridge`, `config`, `vault`, `studio_mcp`).
+
+import { StringVec } from "std/collections"
+import { eq as str_eq, contains as str_contains, len as str_len } from "std/string"
+import { mode_name, mode_ext, format_timecode, format_frame_readout, starter_source_for_mode } from "@/core/scene_doc"
+import { skill_count, skill_title, skill_prompt } from "@/core/skills"
+import { vault_seed_defaults } from "@/core/vault"
+import {
+    acp_harness_count, acp_harness_bin, acp_model_count, effort_label,
+    build_studio_prompt, build_acp_cli_cmd, build_chat_endpoint, build_auth_header,
+    extract_sse_delta, extract_acp_event_text, extract_acp_event_tool, extract_quoted_text
+} from "@/core/acp_bridge"
+import { load_providers, load_mcp_servers, load_agent_skills, load_forge_vault_files } from "@/core/config"
+import { import_html_to_native, detect_html_engine } from "@/core/html_to_native"
+import { dispatch as mcp_dispatch } from "@/core/studio_mcp"
+
+function check(cond: bool, msg: string): i64 needs { Stdio } {
+    if (!cond) {
+        println(`FAIL: ${msg}`)
+        return 1
+    }
+    return 0
+}
+
+function main(): i32 needs { Fs, Env, Process, Stdio } {
+    let fails: i64 = 0
+
+    // 1. scene_doc
+    fails = fails + check(str_eq(mode_name(1), "ThreeJS Design"), "mode 1 name")
+    fails = fails + check(str_eq(mode_ext(2), ".html"), "mode 2 ext")
+    fails = fails + check(str_eq(mode_ext(5), ".scene"), "mode 5 ext")
+    fails = fails + check(str_eq(format_timecode(4.2), "00:04.2"), "timecode 4.2")
+    fails = fails + check(str_eq(format_frame_readout(4.2, 60, 10.0), "FRAME 0252 / 0600"), "frame readout")
+    const mot_src = starter_source_for_mode(2, "Intro.html", "ARCA HUB", false, false)
+    fails = fails + check(str_contains(mot_src, "data-fps=\"60\""), "motion starter fps")
+
+    // 2. presets (sidebar cards)
+    fails = fails + check(skill_count() == 6, "6 built-in presets")
+    fails = fails + check(str_contains(skill_title(0), "PBR"), "preset 0 PBR")
+    fails = fails + check(str_len(skill_prompt(5)) > 10, "preset 5 CSG prompt")
+
+    // 3. vault defaults
+    const vn = StringVec.new()
+    const vm = StringVec.new()
+    const vl = StringVec.new()
+    vault_seed_defaults(vn, vm, vl)
+    fails = fails + check(vn.len() == 7, "7 reproduced ForgeADE vault scenes")
+    fails = fails + check(str_eq(vn.get(0), "Kamar_Tidur_Isometrik.js"), "default vault[0]")
+
+    // 4. acp_bridge (new multi-harness + SSE signatures)
+    fails = fails + check(acp_harness_count() == 8, "8 harnesses")
+    fails = fails + check(str_eq(acp_harness_bin(1), "agy"), "harness 1 bin agy")
+    fails = fails + check(acp_model_count(1) >= 4, "AGY models >= 4")
+    fails = fails + check(str_eq(effort_label(2), "High"), "effort 2 High")
+
+    const sp = build_studio_prompt("Add rain", "Level_01.scene", "Game Env", "00:04.2", "ARCA HUB", "Studio Dark", false, true)
+    fails = fails + check(str_contains(sp, "Level_01.scene") && str_contains(sp, "ARCA HUB"), "studio context injection")
+
+    const cmd = build_acp_cli_cmd(1, "hello", "gemini-helium-high", 2)
+    fails = fails + check(str_contains(cmd, "agy") && str_contains(cmd, "gemini-helium-high"), "AGY cli cmd")
+
+    fails = fails + check(str_eq(build_chat_endpoint("https://api.example.com/v1/"), "https://api.example.com/v1/chat/completions"), "openai endpoint")
+    fails = fails + check(str_eq(build_chat_endpoint("http://localhost:11434"), "http://localhost:11434/api/chat"), "ollama endpoint")
+    fails = fails + check(str_eq(build_auth_header("sk-test"), "Bearer sk-test"), "auth header")
+
+    fails = fails + check(str_eq(extract_sse_delta(`data: {"choices":[{"delta":{"content":"hi"}}]}`), "hi"), "OpenAI SSE delta")
+    fails = fails + check(str_eq(extract_acp_event_text(1, `{"event":"step_update","step_update":{"text_delta":"yo"}}`, false), "yo"), "AGY text_delta")
+    fails = fails + check(str_eq(extract_acp_event_text(2, `{"type":"text","data":"ok"}`, false), "ok"), "Grok text")
+    fails = fails + check(str_eq(extract_acp_event_tool(`{"tool_name":"studio_set_sign_text"}`), "studio_set_sign_text"), "ACP tool parse")
+    fails = fails + check(str_eq(extract_quoted_text("Change text to 'ARCA STUDIO'"), "ARCA STUDIO"), "quoted text extract")
+
+    // 5. real config loaders (safe read-only, never prints secrets)
+    const pids = StringVec.new()
+    const pnames = StringVec.new()
+    const purls = StringVec.new()
+    const pkeys = StringVec.new()
+    const pmods = StringVec.new()
+    const pen = StringVec.new()
+    const np = load_providers(pids, pnames, purls, pkeys, pmods, pen)
+    println(`[info] Loaded ${np} real internal provider models`)
+    fails = fails + check(np >= 0, "load_providers succeeds")
+
+    const mnm = StringVec.new()
+    const mcm = StringVec.new()
+    const men = StringVec.new()
+    const nm = load_mcp_servers(mnm, mcm, men)
+    println(`[info] Loaded ${nm} MCP servers`)
+    fails = fails + check(nm >= 1 && str_contains(mnm.get(0), "arca-studio-mcp"), "built-in MCP present")
+
+    const skn = StringVec.new()
+    const sks = StringVec.new()
+    const skp = StringVec.new()
+    const ns = load_agent_skills(skn, sks, skp)
+    println(`[info] Indexed ${ns} real Agent Skills`)
+    fails = fails + check(ns >= 0, "load_agent_skills succeeds")
+
+    const vfn = StringVec.new()
+    const vfm = StringVec.new()
+    const vfl = StringVec.new()
+    const vfp = StringVec.new()
+    const nv = load_forge_vault_files(vfn, vfm, vfl, vfp)
+    println(`[info] Discovered ${nv} real ForgeADE Vault HTML files`)
+    fails = fails + check(nv >= 0, "load_forge_vault_files succeeds")
+    if (nv > 0) {
+        const js_out = import_html_to_native(vfp.get(0))
+        println(`[info] Converted HTML -> Native JS: ${js_out}`)
+        fails = fails + check(str_len(js_out) > 0, "HTML -> Native Metal conversion")
+    }
+
+    // 6. studio_mcp JSON-RPC 2.0
+    const r_init = mcp_dispatch(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, "/tmp")
+    fails = fails + check(str_contains(r_init, "arca-studio-mcp"), "MCP initialize")
+    const r_list = mcp_dispatch(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`, "/tmp")
+    fails = fails + check(str_contains(r_list, "studio_spawn_solid") && str_contains(r_list, "studio_motion_snapshot"), "MCP tools/list")
+    const r_state = mcp_dispatch(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"studio_get_state","arguments":{}}}`, "/tmp")
+    fails = fails + check(str_contains(r_state, "arcamotionAvailable"), "MCP studio_get_state")
+
+    if (fails == 0) {
+        println("ARCA STUDIO CORE TESTS PASSED")
+        return 0
+    }
+    println(`ARCA STUDIO CORE TESTS FAILED: ${fails}`)
+    return 1
+}

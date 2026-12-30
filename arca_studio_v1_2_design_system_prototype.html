@@ -1,0 +1,1755 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arca Studio v1.2 — AI 3D &amp; Motion Workspace</title>
+
+    <!-- Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- Tabler Icons Webfont (Exclusive Icon Set) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        /* =====================================================================
+           ARCA STUDIO DESIGN SYSTEM TOKENS
+           Inspired by Linear, Raycast, and Vercel Studio
+        ===================================================================== */
+        :root {
+            --bg-base: #09090b;
+            --bg-surface: #111114;
+            --bg-elevated: #18181b;
+            --bg-hover: #222226;
+
+            --border-subtle: rgba(255, 255, 255, 0.07);
+            --border-default: rgba(255, 255, 255, 0.12);
+            --border-strong: rgba(255, 255, 255, 0.20);
+
+            --text-primary: #fafafa;
+            --text-secondary: #a1a1aa;
+            --text-muted: #71717a;
+
+            --accent: #e4e4e7;
+            --accent-fg: #09090b;
+            --semantic-active: #6366f1;
+            --semantic-connected: #10b981;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: var(--bg-base);
+            color: var(--text-primary);
+            font-family: 'Inter', -apple-system, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        /* Crisp surface & border utilities */
+        .bg-base { background-color: var(--bg-base); }
+        .bg-surface { background-color: var(--bg-surface); }
+        .bg-elevated { background-color: var(--bg-elevated); }
+        .hover-surface:hover { background-color: var(--bg-hover); }
+
+        .b-subtle { border-color: var(--border-subtle); }
+        .b-default { border-color: var(--border-default); }
+        .b-strong { border-color: var(--border-strong); }
+
+        .t-primary { color: var(--text-primary); }
+        .t-secondary { color: var(--text-secondary); }
+        .t-muted { color: var(--text-muted); }
+
+        /* Minimalist scrollbars */
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); }
+
+        /* Collapsible Left Sidebar */
+        #left-sidebar {
+            width: 280px;
+            transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease;
+        }
+        #left-sidebar.collapsed {
+            width: 0px;
+            opacity: 0;
+            border-right-width: 0px;
+            pointer-events: none;
+        }
+
+        /* Tabler Icon consistent alignment */
+        .ti {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1;
+            font-size: 15px;
+        }
+
+        /* Subtle backdrop for floating viewport controls */
+        .studio-glass {
+            background-color: rgba(17, 17, 20, 0.88);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+
+        .cursor-annotate {
+            cursor: crosshair !important;
+        }
+
+        /* HTML Motion Stage subtle kinetic grid */
+        .motion-grid {
+            background-image:
+                linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px);
+            background-size: 32px 32px;
+        }
+
+        .paused-anim * {
+            animation-play-state: paused !important;
+        }
+
+        @keyframes subtleSlide {
+            0% { transform: translateY(6px); opacity: 0.7; }
+            50% { transform: translateY(0px); opacity: 1; }
+            100% { transform: translateY(6px); opacity: 0.7; }
+        }
+        .kinetic-float {
+            animation: subtleSlide 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+    </style>
+</head>
+<body class="h-screen overflow-hidden flex flex-col select-none text-[13px]">
+
+    <!-- ==================== 1. TOP HEADER BAR (44px) ==================== -->
+    <header class="h-[44px] bg-surface border-b b-subtle px-3 flex items-center justify-between gap-3 shrink-0 z-30">
+        <!-- Left: Sidebar Toggle, Brand Mark, Mode Picker, Breadcrumb -->
+        <div class="flex items-center gap-2 min-w-0">
+            <!-- Collapse/Expand Left Sidebar -->
+            <button id="sidebar-toggle-btn" onclick="toggleLeftSidebar()" title="Toggle Left Sidebar" class="w-7 h-7 rounded-md border b-subtle bg-elevated hover-surface t-secondary hover:t-primary flex items-center justify-center transition shrink-0">
+                <i id="sidebar-toggle-icon" class="ti ti-layout-sidebar-left-collapse text-[16px]"></i>
+            </button>
+
+            <!-- Geometric Brand Mark + Wordmark -->
+            <div class="flex items-center gap-2 pl-1 pr-2 border-r b-subtle shrink-0">
+                <svg class="w-4 h-4 text-[#fafafa]" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 3L21 19H3L12 3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>
+                    <path d="M12 3V14M12 14L3 19M12 14L21 19" stroke="currentColor" stroke-width="1.25" stroke-opacity="0.45"/>
+                </svg>
+                <span class="font-semibold tracking-tight text-[13px] t-primary hidden sm:inline">Arca Studio</span>
+                <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-elevated border b-subtle t-muted hidden sm:inline">v1.2</span>
+            </div>
+
+            <!-- Focused Mode Picker Dropdown -->
+            <div class="relative" id="mode-dropdown-wrapper">
+                <button onclick="toggleModeDropdown()" class="h-7 px-2.5 rounded-md bg-elevated hover-surface border b-default flex items-center gap-2 text-[12px] font-medium t-primary transition">
+                    <i id="active-mode-icon" class="ti ti-device-gamepad-2 text-[#6366f1]"></i>
+                    <span id="active-mode-label" class="truncate max-w-[140px] sm:max-w-[200px]">Game Development Environment</span>
+                    <i class="ti ti-chevron-down text-[12px] t-muted"></i>
+                </button>
+
+                <div id="mode-dropdown-menu" class="hidden absolute left-0 mt-1.5 w-64 rounded-lg bg-surface border b-default shadow-2xl p-1 z-50">
+                    <div class="px-2 py-1 text-[10px] font-mono uppercase tracking-wider t-muted">Focus Mode</div>
+                    <div id="mode-options-list" class="space-y-0.5">
+                        <!-- Rendered by JS -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Active Breadcrumb -->
+            <div class="hidden lg:flex items-center gap-1.5 text-[12px] font-mono t-muted pl-1 truncate">
+                <span class="opacity-40">/</span>
+                <span class="hover:t-secondary cursor-pointer transition">Cyberpunk Arena</span>
+                <span class="opacity-40">/</span>
+                <span id="breadcrumb-file" class="t-secondary font-medium">Level_01.scene</span>
+            </div>
+        </div>
+
+        <!-- Right: ACP Status, Run, Export -->
+        <div class="flex items-center gap-2 shrink-0">
+            <!-- ACP Connected Pill -->
+            <div class="hidden md:flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-elevated border b-subtle text-[11px] font-mono t-secondary">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#10b981]"></span>
+                <span>ACP Connected</span>
+            </div>
+
+            <!-- Run / Pause Button -->
+            <button onclick="togglePlayback()" class="h-7 px-3 rounded-md bg-[#e4e4e7] hover:bg-white text-[#09090b] text-[12px] font-semibold flex items-center gap-1.5 transition">
+                <i id="top-run-icon" class="ti ti-player-pause text-[13px]"></i>
+                <span id="top-run-label">Running</span>
+            </button>
+
+            <!-- Export Button -->
+            <button onclick="openExportModal()" class="h-7 px-2.5 rounded-md bg-elevated hover-surface border b-default text-[12px] font-medium t-primary flex items-center gap-1.5 transition">
+                <i class="ti ti-download text-[14px] t-secondary"></i>
+                <span class="hidden sm:inline">Export</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ==================== MAIN 3-COLUMN WORKSPACE ==================== -->
+    <div class="flex-1 flex overflow-hidden min-h-0">
+
+        <!-- ==================== 2. LEFT SIDEBAR (COLLAPSIBLE 280px) ==================== -->
+        <aside id="left-sidebar" class="bg-surface border-r b-subtle flex flex-col shrink-0 overflow-hidden">
+            <!-- Segmented Tab Switcher: Vault | Skills -->
+            <div class="p-2.5 border-b b-subtle shrink-0">
+                <div class="grid grid-cols-2 p-0.5 rounded-md bg-base border b-subtle">
+                    <button id="sidebar-tab-vault" onclick="switchSidebarTab('vault')" class="h-7 rounded-[5px] text-[12px] font-medium flex items-center justify-center gap-1.5 bg-elevated t-primary border b-subtle transition">
+                        <i class="ti ti-folders text-[14px]"></i>
+                        <span>Vault</span>
+                    </button>
+                    <button id="sidebar-tab-skills" onclick="switchSidebarTab('skills')" class="h-7 rounded-[5px] text-[12px] font-medium flex items-center justify-center gap-1.5 t-muted hover:t-secondary border border-transparent transition">
+                        <i class="ti ti-sparkles text-[14px]"></i>
+                        <span>Skills</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- ===== TAB 1: VAULT (PROJECT DIRECTORY) ===== -->
+            <div id="sidebar-panel-vault" class="flex-1 flex flex-col min-h-0">
+                <!-- Search Input -->
+                <div class="p-2.5 pb-2 shrink-0">
+                    <div class="relative">
+                        <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 t-muted text-[14px]"></i>
+                        <input id="vault-search" type="text" oninput="renderVaultTiles()" placeholder="Filter project files..." class="w-full h-8 bg-base border b-subtle focus:border-[rgba(255,255,255,0.22)] rounded-md pl-8 pr-2.5 text-[12px] t-primary placeholder-[#71717a] outline-none transition">
+                    </div>
+                </div>
+
+                <!-- 2-Column Crisp Tile Grid -->
+                <div class="flex-1 overflow-y-auto px-2.5 pb-3">
+                    <div id="vault-grid" class="grid grid-cols-2 gap-2">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+
+                <!-- Vault Footer -->
+                <div class="px-3 py-2 border-t b-subtle bg-base/40 flex items-center justify-between text-[11px] font-mono t-muted shrink-0">
+                    <span id="vault-file-count">5 items</span>
+                    <span>12.4 GB / 100 GB</span>
+                </div>
+            </div>
+
+            <!-- ===== TAB 2: SKILLS (WITH VISUAL OUTPUT EXAMPLE CARDS) ===== -->
+            <div id="sidebar-panel-skills" class="hidden flex-1 flex flex-col min-h-0">
+                <!-- Skills Search -->
+                <div class="p-2.5 pb-2 shrink-0">
+                    <div class="relative">
+                        <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 t-muted text-[14px]"></i>
+                        <input id="skills-search" type="text" oninput="renderSkillsList()" placeholder="Search agent skills..." class="w-full h-8 bg-base border b-subtle focus:border-[rgba(255,255,255,0.22)] rounded-md pl-8 pr-2.5 text-[12px] t-primary placeholder-[#71717a] outline-none transition">
+                    </div>
+                </div>
+
+                <!-- Scrollable Skill Example Cards -->
+                <div id="skills-list" class="flex-1 overflow-y-auto px-2.5 pb-3 space-y-2.5">
+                    <!-- Populated by JS -->
+                </div>
+
+                <!-- Skills Footer -->
+                <div class="px-3 py-2 border-t b-subtle bg-base/40 flex items-center justify-between text-[11px] font-mono t-muted shrink-0">
+                    <span>ACP Skill Registry</span>
+                    <span class="text-[#10b981]">5 Ready</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- ==================== 3. CENTER STAGE (VIEWPORT + ANNOTATIONS + TIMELINE) ==================== -->
+        <main class="flex-1 flex flex-col min-w-0 bg-base overflow-hidden relative">
+            <!-- Sub-Header (38px) -->
+            <div class="h-[38px] border-b b-subtle bg-surface/60 px-3 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-1 h-full">
+                    <button id="tab-viewport" onclick="switchCenterTab('viewport')" class="h-full px-3 text-[12px] font-medium border-b-[1.5px] border-[#fafafa] t-primary flex items-center gap-1.5 transition">
+                        <i id="tab-viewport-icon" class="ti ti-cube text-[14px]"></i>
+                        <span>Viewport</span>
+                    </button>
+                    <button id="tab-code" onclick="switchCenterTab('code')" class="h-full px-3 text-[12px] font-medium border-b-[1.5px] border-transparent t-muted hover:t-secondary flex items-center gap-1.5 transition">
+                        <i class="ti ti-code text-[14px]"></i>
+                        <span>Code</span>
+                    </button>
+                    <button id="tab-logs" onclick="switchCenterTab('logs')" class="h-full px-3 text-[12px] font-medium border-b-[1.5px] border-transparent t-muted hover:t-secondary flex items-center gap-1.5 transition">
+                        <i class="ti ti-terminal-2 text-[14px]"></i>
+                        <span>Logs</span>
+                        <span id="logs-count-badge" class="font-mono text-[10px] px-1.5 py-0.2 rounded bg-elevated t-muted">5</span>
+                    </button>
+                </div>
+
+                <!-- Telemetry -->
+                <div class="hidden sm:flex items-center gap-2.5 text-[11px] font-mono t-muted">
+                    <span id="lighting-badge" class="px-1.5 py-0.5 rounded bg-elevated border b-subtle t-secondary">Studio Dark</span>
+                    <span>60 FPS &middot; WebGL2</span>
+                </div>
+            </div>
+
+            <!-- Main Stage Area -->
+            <div class="flex-1 relative overflow-hidden min-h-0">
+
+                <!-- ===== VIEW A: LIVE VIEWPORT ===== -->
+                <div id="view-viewport" class="w-full h-full relative">
+                    <!-- Three.js WebGL Container -->
+                    <div id="three-container" class="w-full h-full relative">
+                        <canvas id="three-canvas" class="w-full h-full block"></canvas>
+                    </div>
+
+                    <!-- Mode 2: HTML Video Motion Stage (16:9 Letterboxed) -->
+                    <div id="motion-stage" class="hidden w-full h-full bg-[#060608] flex items-center justify-center p-6 sm:p-10 relative overflow-hidden">
+                        <div class="w-full max-w-3xl aspect-video rounded-lg border b-default bg-[#0c0c0f] motion-grid relative overflow-hidden flex flex-col items-center justify-center p-8 text-center">
+                            <!-- Corner registration marks -->
+                            <div class="absolute top-3 left-3 w-3 h-3 border-t border-l b-strong"></div>
+                            <div class="absolute top-3 right-3 w-3 h-3 border-t border-r b-strong"></div>
+                            <div class="absolute bottom-3 left-3 w-3 h-3 border-b border-l b-strong"></div>
+                            <div class="absolute bottom-3 right-3 w-3 h-3 border-b border-r b-strong"></div>
+
+                            <div class="kinetic-float flex flex-col items-center">
+                                <span class="font-mono text-[10px] tracking-[0.2em] uppercase px-2.5 py-1 rounded border b-default bg-elevated t-secondary mb-4">
+                                    HTML Motion Engine &middot; 1080p 60FPS
+                                </span>
+                                <h1 id="motion-headline" class="text-4xl sm:text-6xl font-bold tracking-tight text-[#fafafa]">
+                                    ARCA HUB
+                                </h1>
+                                <p class="mt-3 text-[13px] t-secondary max-w-md">
+                                    Deterministic kinetic typography and procedural motion compiled directly from HTML.
+                                </p>
+                            </div>
+
+                            <div class="absolute bottom-3.5 left-4 right-4 flex items-center justify-between font-mono text-[10px] t-muted">
+                                <span>SCENE: Intro_Promo.html</span>
+                                <span id="motion-frame-readout">FRAME 0252 / 0600</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== OVERLAY: DIRECT ANNOTATIONS & INLINE TEXT EDIT ===== -->
+                    <div id="annotation-layer" class="absolute inset-0 pointer-events-none overflow-hidden">
+                        <!-- Existing Annotation Pin (@0:04.2) -->
+                        <div class="absolute top-6 left-6 pointer-events-auto max-w-[260px]">
+                            <div class="studio-glass border b-default rounded-lg p-2.5 shadow-xl">
+                                <div class="flex items-center justify-between gap-2 mb-1">
+                                    <span class="text-[11px] font-medium t-primary flex items-center gap-1.5">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-[#6366f1]"></span>
+                                        Annotation Pin
+                                    </span>
+                                    <span class="font-mono text-[10px] t-muted">@0:04.2</span>
+                                </div>
+                                <p class="text-[12px] t-secondary leading-snug">
+                                    Change text to <span class="t-primary font-medium">'ARCA HUB'</span> &amp; add box collider
+                                </p>
+                            </div>
+                            <div class="w-2.5 h-2.5 rounded-full bg-[#6366f1] border-2 border-[#09090b] mt-1.5 ml-3"></div>
+                        </div>
+
+                        <!-- Inline Editable Text Pill -->
+                        <div class="absolute top-6 right-6 pointer-events-auto">
+                            <div id="inline-text-display" onclick="startInlineTextEdit()" class="studio-glass border b-default hover:b-strong rounded-md px-2.5 py-1.5 flex items-center gap-2 cursor-pointer transition">
+                                <i class="ti ti-pencil text-[13px] t-muted"></i>
+                                <span class="text-[12px] t-secondary">Text: <strong id="inline-text-value" class="t-primary font-mono">ARCA HUB</strong></span>
+                            </div>
+
+                            <div id="inline-text-editor" class="hidden studio-glass border b-strong rounded-md p-1.5 flex items-center gap-1.5 shadow-xl">
+                                <input id="inline-text-input" type="text" value="ARCA HUB" onkeydown="handleInlineTextKey(event)" class="bg-base border b-default rounded px-2 py-1 text-[12px] font-mono t-primary outline-none w-32">
+                                <button onclick="commitInlineTextEdit()" class="h-6 px-2 rounded bg-[#e4e4e7] hover:bg-white text-[#09090b] text-[11px] font-semibold">Apply</button>
+                                <button onclick="cancelInlineTextEdit()" class="w-6 h-6 rounded hover-surface t-muted flex items-center justify-center"><i class="ti ti-x text-[13px]"></i></button>
+                            </div>
+                        </div>
+
+                        <!-- User-Dropped Pins -->
+                        <div id="custom-pins-container" class="w-full h-full"></div>
+
+                        <!-- Inline Annotation Creator Popover -->
+                        <div id="annotation-popover" class="hidden absolute pointer-events-auto z-40 w-64 studio-glass border b-strong rounded-lg p-2.5 shadow-2xl">
+                            <div class="flex items-center justify-between mb-1.5">
+                                <span class="text-[11px] font-medium t-primary flex items-center gap-1">
+                                    <i class="ti ti-map-pin text-[13px] text-[#6366f1]"></i>
+                                    Pin at <span id="popover-time" class="font-mono t-secondary">0:04.2</span>
+                                </span>
+                                <button onclick="closeAnnotationPopover()" class="t-muted hover:t-primary"><i class="ti ti-x text-[13px]"></i></button>
+                            </div>
+                            <input id="popover-input" type="text" placeholder="Instruct ACP Agent at this point..." onkeydown="if(event.key==='Enter') submitNewAnnotation()" class="w-full bg-base border b-default focus:border-[rgba(255,255,255,0.28)] rounded px-2 py-1.5 text-[12px] t-primary placeholder-[#71717a] outline-none mb-2">
+                            <div class="flex justify-end gap-1.5">
+                                <button onclick="closeAnnotationPopover()" class="px-2 py-1 rounded text-[11px] t-muted hover:t-primary">Cancel</button>
+                                <button onclick="submitNewAnnotation()" class="px-2.5 py-1 rounded bg-[#e4e4e7] hover:bg-white text-[#09090b] text-[11px] font-semibold">Dispatch</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== FLOATING BOTTOM-CENTER MICRO TOOLBAR ===== -->
+                    <div class="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 studio-glass border b-default rounded-lg p-1 flex items-center gap-0.5 shadow-2xl">
+                        <button id="tool-orbit" onclick="setViewportTool('orbit')" class="h-7 px-2.5 rounded-md text-[12px] font-medium bg-elevated t-primary border b-subtle flex items-center gap-1.5 transition">
+                            <i class="ti ti-arrows-move text-[14px]"></i>
+                            <span>Orbit</span>
+                        </button>
+                        <button id="tool-annotate" onclick="setViewportTool('annotate')" class="h-7 px-2.5 rounded-md text-[12px] font-medium t-secondary hover-surface border border-transparent flex items-center gap-1.5 transition">
+                            <i class="ti ti-message-plus text-[14px]"></i>
+                            <span>Annotate</span>
+                        </button>
+                        <div class="w-px h-4 bg-[rgba(255,255,255,0.1)] mx-1"></div>
+                        <button id="tool-inspect" onclick="toggleInspectMode()" class="h-7 px-2.5 rounded-md text-[12px] font-medium t-secondary hover-surface border border-transparent flex items-center gap-1.5 transition">
+                            <i class="ti ti-focus-2 text-[14px]"></i>
+                            <span>Inspect</span>
+                        </button>
+                        <button id="tool-lighting" onclick="cycleLighting()" class="h-7 px-2.5 rounded-md text-[12px] font-medium t-secondary hover-surface border border-transparent flex items-center gap-1.5 transition">
+                            <i class="ti ti-sun text-[14px]"></i>
+                            <span>Lighting</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- ===== VIEW B: CODE VIEW ===== -->
+                <div id="view-code" class="hidden w-full h-full bg-base overflow-auto p-5 font-mono text-[12px] leading-relaxed">
+                    <div class="flex items-center justify-between pb-3 mb-3 border-b b-subtle">
+                        <span id="code-view-filename" class="t-primary font-medium">Level_01.scene</span>
+                        <button onclick="copyActiveCode()" class="h-7 px-2.5 rounded-md bg-elevated hover-surface border b-default text-[11px] t-secondary hover:t-primary flex items-center gap-1.5 transition">
+                            <i class="ti ti-copy text-[13px]"></i>
+                            <span>Copy Source</span>
+                        </button>
+                    </div>
+                    <pre id="code-view-content" class="t-secondary whitespace-pre-wrap"></pre>
+                </div>
+
+                <!-- ===== VIEW C: SYSTEM LOGS ===== -->
+                <div id="view-logs" class="hidden w-full h-full bg-base overflow-auto p-5 font-mono text-[11px]">
+                    <div class="flex items-center justify-between pb-2.5 mb-3 border-b b-subtle t-muted">
+                        <span>ACP Engine Telemetry Stream</span>
+                        <span class="text-[#10b981] flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-[#10b981]"></span> Live</span>
+                    </div>
+                    <div id="system-logs-list" class="space-y-1.5">
+                        <!-- Rendered by JS -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- ===== THIN SCRUBBER TIMELINE ===== -->
+            <div class="h-[74px] border-t b-subtle bg-surface px-3.5 py-2 flex flex-col justify-between shrink-0 z-20">
+                <!-- Scrubber Track with Clickable Annotation Markers -->
+                <div class="relative pt-1">
+                    <div id="timeline-track" onclick="handleTimelineClick(event)" class="w-full h-2 bg-base rounded-full border b-subtle relative cursor-pointer">
+                        <div id="timeline-progress" class="h-full bg-[#e4e4e7] rounded-full pointer-events-none" style="width: 42%;"></div>
+                        <!-- Annotation Marker at 4.2s -->
+                        <button onclick="event.stopPropagation(); seekTimeline(4.2)" title="Annotation @ 0:04.2" class="w-2 h-2 rounded-full bg-[#6366f1] absolute top-1/2 -translate-y-1/2 -translate-x-1/2 hover:scale-125 transition" style="left: 42%;"></button>
+                        <!-- Playhead -->
+                        <div id="timeline-playhead" class="w-3 h-3 rounded-full bg-[#fafafa] border-2 border-[#09090b] shadow absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none" style="left: 42%;"></div>
+                    </div>
+                </div>
+
+                <!-- Controls & Timecode Row -->
+                <div class="flex items-center justify-between font-mono text-[11px] t-muted">
+                    <div class="flex items-center gap-1.5">
+                        <button onclick="seekTimeline(0)" class="w-6 h-6 rounded hover-surface t-secondary flex items-center justify-center" title="Jump to start"><i class="ti ti-player-skip-back text-[13px]"></i></button>
+                        <button onclick="togglePlayback()" class="w-7 h-6 rounded bg-elevated hover-surface border b-subtle t-primary flex items-center justify-center" title="Play / Pause"><i id="timeline-play-icon" class="ti ti-player-pause text-[13px]"></i></button>
+                        <button onclick="seekTimeline(10)" class="w-6 h-6 rounded hover-surface t-secondary flex items-center justify-center" title="Jump to end"><i class="ti ti-player-skip-forward text-[13px]"></i></button>
+                        <span class="pl-2 t-primary" id="timeline-time-display">00:04.2</span>
+                        <span>/ 00:10.0</span>
+                    </div>
+
+                    <div class="flex items-center gap-3">
+                        <button onclick="seekTimeline(4.2)" class="text-[10px] px-2 py-0.5 rounded bg-elevated border b-subtle t-secondary hover:t-primary flex items-center gap-1 transition">
+                            <span class="w-1.5 h-1.5 rounded-full bg-[#6366f1]"></span>
+                            <span id="timeline-marker-label">ARCA HUB</span>
+                        </button>
+                        <span>60 FPS</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- ==================== 4. RIGHT PANEL: ARCA AI COPILOT (340px) ==================== -->
+        <aside class="w-[340px] border-l b-subtle bg-surface flex flex-col shrink-0">
+            <!-- Copilot Header & Integrated ACP/Model Selector -->
+            <div class="p-3 border-b b-subtle space-y-2.5 shrink-0">
+                <div class="flex items-center justify-between">
+                    <span class="text-[12px] font-semibold t-primary flex items-center gap-1.5">
+                        <i class="ti ti-sparkles text-[15px] t-secondary"></i>
+                        Arca Copilot
+                    </span>
+                    <span class="font-mono text-[10px] t-muted flex items-center gap-1">
+                        <i class="ti ti-plug-connected text-[12px] text-[#10b981]"></i>
+                        ACP v2.4
+                    </span>
+                </div>
+
+                <!-- Unified ACP & Model/Provider Selector -->
+                <div class="relative">
+                    <i class="ti ti-cpu absolute left-2.5 top-1/2 -translate-y-1/2 t-muted text-[14px] pointer-events-none"></i>
+                    <select id="acp-provider-select" onchange="onProviderChange(this.value)" class="w-full h-8 appearance-none bg-base hover:bg-elevated border b-default focus:border-[rgba(255,255,255,0.25)] rounded-md pl-8 pr-7 text-[11px] font-medium t-primary outline-none cursor-pointer transition">
+                        <option value="ACP: Claude Code · Opus 4.6">ACP: Claude Code &middot; Opus 4.6</option>
+                        <option value="ACP: Gemini CLI · 2.5 Pro">ACP: Gemini CLI &middot; 2.5 Pro</option>
+                        <option value="API: OpenAI · o3">API: OpenAI &middot; o3</option>
+                        <option value="Local: Arca Engine · Qwen3-Coder">Local: Arca Engine &middot; Qwen3-Coder</option>
+                    </select>
+                    <i class="ti ti-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 t-muted text-[12px] pointer-events-none"></i>
+                </div>
+            </div>
+
+            <!-- Chat & ACP Execution Stream -->
+            <div id="chat-feed" class="flex-1 overflow-y-auto p-3 space-y-3.5 text-[12px]">
+                <!-- Initial User Message -->
+                <div class="flex justify-end">
+                    <div class="bg-elevated border b-subtle rounded-lg px-3 py-2 t-primary max-w-[92%] leading-relaxed">
+                        Update signage text to <span class="font-mono text-[#e4e4e7]">ARCA HUB</span> and attach a Cannon.js BoxCollider to the upper platform.
+                    </div>
+                </div>
+
+                <!-- Initial ACP Execution Block + Reply -->
+                <div class="space-y-2">
+                    <div class="bg-base border b-subtle rounded-lg p-2.5 space-y-1.5 font-mono text-[11px]">
+                        <div class="flex items-center justify-between text-[10px] t-muted pb-1 border-b b-subtle">
+                            <span class="flex items-center gap-1.5"><i class="ti ti-cpu text-[12px]"></i> ACP Execution</span>
+                            <span>1.2s</span>
+                        </div>
+                        <div class="flex items-center justify-between t-secondary">
+                            <span class="flex items-center gap-1.5 truncate"><i class="ti ti-file-code text-[12px] t-muted"></i> Read scene graph (Level_01.scene)</span>
+                            <i class="ti ti-circle-check text-[13px] text-[#10b981] shrink-0"></i>
+                        </div>
+                        <div class="flex items-center justify-between t-secondary">
+                            <span class="flex items-center gap-1.5 truncate"><i class="ti ti-edit text-[12px] t-muted"></i> Updated text mesh &rarr; 'ARCA HUB'</span>
+                            <i class="ti ti-circle-check text-[13px] text-[#10b981] shrink-0"></i>
+                        </div>
+                        <div class="flex items-center justify-between t-secondary">
+                            <span class="flex items-center gap-1.5 truncate"><i class="ti ti-box text-[12px] t-muted"></i> Attached Cannon.js BoxCollider</span>
+                            <i class="ti ti-circle-check text-[13px] text-[#10b981] shrink-0"></i>
+                        </div>
+                    </div>
+
+                    <div class="t-secondary leading-relaxed px-1">
+                        Updated the architectural signage to <span class="t-primary font-medium">ARCA HUB</span> and bound a static rigid-body collider to the upper platform. You can inspect the wireframe or drop an annotation pin directly on the viewport.
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtle Quick-Action Chips (Zero Emojis) -->
+            <div class="px-3 pt-2 pb-1.5 border-t b-subtle flex flex-wrap gap-1.5 shrink-0">
+                <button onclick="quickAction('wireframe')" class="h-6 px-2 rounded bg-base hover-surface border b-subtle text-[11px] t-secondary hover:t-primary transition">
+                    Toggle Wireframe
+                </button>
+                <button onclick="quickAction('particles')" class="h-6 px-2 rounded bg-base hover-surface border b-subtle text-[11px] t-secondary hover:t-primary transition">
+                    Add Particle Field
+                </button>
+                <button onclick="quickAction('lighting')" class="h-6 px-2 rounded bg-base hover-surface border b-subtle text-[11px] t-secondary hover:t-primary transition">
+                    Switch Studio Light
+                </button>
+            </div>
+
+            <!-- Chat Composer -->
+            <div class="p-3 pt-1.5 shrink-0">
+                <div class="bg-base border b-default focus-within:border-[rgba(255,255,255,0.28)] rounded-lg p-2 transition">
+                    <textarea id="chat-input" rows="2" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendChatPrompt(); }" placeholder="Instruct Arca Agent..." class="w-full bg-transparent text-[12px] t-primary placeholder-[#71717a] outline-none resize-none px-1 leading-relaxed"></textarea>
+                    <div class="flex items-center justify-between mt-1.5 pt-1.5 border-t b-subtle">
+                        <div class="flex items-center gap-1">
+                            <button onclick="openSkillsFromComposer()" title="Browse Agent Skills" class="h-6 px-2 rounded hover-surface t-muted hover:t-primary text-[11px] flex items-center gap-1 transition">
+                                <i class="ti ti-sparkles text-[13px]"></i>
+                                <span>Skills</span>
+                            </button>
+                            <button onclick="appendSystemLog('Attached active viewport camera state')" title="Attach Viewport Context" class="w-6 h-6 rounded hover-surface t-muted hover:t-primary flex items-center justify-center transition">
+                                <i class="ti ti-paperclip text-[14px]"></i>
+                            </button>
+                        </div>
+                        <button onclick="sendChatPrompt()" class="w-7 h-7 rounded-md bg-[#e4e4e7] hover:bg-white text-[#09090b] flex items-center justify-center transition" title="Send">
+                            <i class="ti ti-arrow-up text-[15px]"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <!-- ==================== MODAL: NEW VAULT FILE ==================== -->
+    <div id="new-file-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-surface border b-default rounded-lg w-full max-w-sm p-4 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <span class="text-[13px] font-semibold t-primary flex items-center gap-1.5">
+                    <i class="ti ti-file-plus text-[15px] t-secondary"></i>
+                    New Project File
+                </span>
+                <button onclick="closeNewFileModal()" class="t-muted hover:t-primary"><i class="ti ti-x text-[15px]"></i></button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-[11px] t-muted mb-1">Filename</label>
+                    <input id="new-file-name" type="text" placeholder="e.g. Studio_Stage.scene" class="w-full h-8 bg-base border b-default rounded-md px-2.5 text-[12px] font-mono t-primary outline-none">
+                </div>
+                <div>
+                    <label class="block text-[11px] t-muted mb-1">Target Mode</label>
+                    <select id="new-file-mode" class="w-full h-8 bg-base border b-default rounded-md px-2.5 text-[12px] t-primary outline-none">
+                        <option value="1">1. ThreeJS Design (.threejs)</option>
+                        <option value="2">2. HTML Video Motion (.html)</option>
+                        <option value="3">3. ThreeJS 3D Asset (.asset)</option>
+                        <option value="4">4. 3D Development (.dev)</option>
+                        <option value="5" selected>5. Game Development Environment (.scene)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button onclick="closeNewFileModal()" class="h-7 px-3 rounded-md text-[12px] t-muted hover:t-primary">Cancel</button>
+                <button onclick="createNewVaultTile()" class="h-7 px-3 rounded-md bg-[#e4e4e7] hover:bg-white text-[#09090b] text-[12px] font-semibold">Create</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: EXPORT ==================== -->
+    <div id="export-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-surface border b-default rounded-lg w-full max-w-sm p-4 shadow-2xl space-y-3">
+            <div class="flex items-center justify-between">
+                <span class="text-[13px] font-semibold t-primary flex items-center gap-1.5">
+                    <i class="ti ti-download text-[15px] t-secondary"></i>
+                    Export Project
+                </span>
+                <button onclick="closeExportModal()" class="t-muted hover:t-primary"><i class="ti ti-x text-[15px]"></i></button>
+            </div>
+            <div class="space-y-1.5">
+                <button onclick="runExport('GLB / GLTF 3D Scene')" class="w-full p-2.5 rounded-md bg-base hover-surface border b-subtle flex items-center justify-between text-left transition">
+                    <div>
+                        <div class="text-[12px] font-medium t-primary">3D Scene Bundle (.glb)</div>
+                        <div class="text-[11px] t-muted">Meshes, PBR materials &amp; colliders</div>
+                    </div>
+                    <i class="ti ti-chevron-right t-muted"></i>
+                </button>
+                <button onclick="runExport('Three.js + HTML Source')" class="w-full p-2.5 rounded-md bg-base hover-surface border b-subtle flex items-center justify-between text-left transition">
+                    <div>
+                        <div class="text-[12px] font-medium t-primary">Production Code (.zip)</div>
+                        <div class="text-[11px] t-muted">Three.js WebGL2 &amp; Cannon.js source</div>
+                    </div>
+                    <i class="ti ti-chevron-right t-muted"></i>
+                </button>
+                <button onclick="runExport('HTML Motion Video (1080p MP4)')" class="w-full p-2.5 rounded-md bg-base hover-surface border b-subtle flex items-center justify-between text-left transition">
+                    <div>
+                        <div class="text-[12px] font-medium t-primary">HTML Motion Video (.mp4)</div>
+                        <div class="text-[11px] t-muted">1080p &middot; 60 FPS headless render</div>
+                    </div>
+                    <i class="ti ti-chevron-right t-muted"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MINIMAL TOAST ==================== -->
+    <div id="toast" class="hidden fixed bottom-5 right-5 z-50 studio-glass border b-default px-3.5 py-2 rounded-md text-[12px] t-primary shadow-xl flex items-center gap-2">
+        <i class="ti ti-circle-check text-[#10b981] text-[14px]"></i>
+        <span id="toast-msg">Done</span>
+    </div>
+
+    <!-- ==================== APPLICATION LOGIC & THREE.JS ENGINE ==================== -->
+    <script>
+        /* =====================================================================
+           1. CONFIGURATION & STATE
+        ===================================================================== */
+        const MODES = {
+            1: { id: 1, name: 'ThreeJS Design', short: 'ThreeJS Design', icon: 'ti-palette' },
+            2: { id: 2, name: 'HTML Video Motion', short: 'HTML Motion', icon: 'ti-movie' },
+            3: { id: 3, name: 'ThreeJS 3D Asset', short: '3D Asset', icon: 'ti-box' },
+            4: { id: 4, name: '3D Development', short: '3D Dev', icon: 'ti-code' },
+            5: { id: 5, name: 'Game Development Environment', short: 'Game Env', icon: 'ti-device-gamepad-2' },
+        };
+
+        let vaultFiles = [
+            { id: 'f1', name: 'Level_01.scene', mode: 5, label: 'Game Env', thumbType: 'scene' },
+            { id: 'f2', name: 'Intro_Promo.html', mode: 2, label: 'HTML Motion', thumbType: 'motion' },
+            { id: 'f3', name: 'Landing_3D.threejs', mode: 1, label: 'ThreeJS Design', thumbType: 'design' },
+            { id: 'f4', name: 'Mecha_Bot.asset', mode: 3, label: '3D Asset', thumbType: 'asset' },
+            { id: 'f5', name: 'Physics_Loop.dev', mode: 4, label: '3D Dev', thumbType: 'dev' },
+        ];
+
+        const SKILLS = [
+            {
+                id: 'pbr-shader',
+                title: 'PBR Shader Synthesis',
+                category: 'Shader',
+                desc: 'Synthesize metallic studio rim-light materials with procedural roughness.',
+                previewSvg: `
+                    <svg viewBox="0 0 220 84" class="w-full h-full">
+                        <defs>
+                            <radialGradient id="sRim" cx="35%" cy="30%" r="65%">
+                                <stop offset="0%" stop-color="#fafafa" stop-opacity="0.9"/>
+                                <stop offset="45%" stop-color="#52525b" stop-opacity="0.5"/>
+                                <stop offset="100%" stop-color="#09090b" stop-opacity="1"/>
+                            </radialGradient>
+                        </defs>
+                        <rect width="220" height="84" fill="#0c0c0f"/>
+                        <path d="M18 42 H62 M158 42 H202" stroke="rgba(255,255,255,0.14)" stroke-dasharray="3 3"/>
+                        <circle cx="110" cy="42" r="24" fill="url(#sRim)" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
+                        <ellipse cx="110" cy="42" rx="24" ry="9" fill="none" stroke="rgba(99,102,241,0.55)" stroke-width="0.9"/>
+                        <circle cx="18" cy="42" r="2.5" fill="#6366f1"/>
+                        <circle cx="202" cy="42" r="2.5" fill="#10b981"/>
+                    </svg>`
+            },
+            {
+                id: 'kinetic-motion',
+                title: 'Kinetic HTML Motion',
+                category: 'Motion',
+                desc: 'Compile deterministic keyframed typography with cubic-bezier easing.',
+                previewSvg: `
+                    <svg viewBox="0 0 220 84" class="w-full h-full">
+                        <rect width="220" height="84" fill="#0c0c0f"/>
+                        <path d="M16 66 C 65 66, 75 18, 128 18 S 180 48, 204 22" fill="none" stroke="#6366f1" stroke-width="1.5"/>
+                        <circle cx="128" cy="18" r="3" fill="#fafafa"/>
+                        <text x="18" y="34" fill="#fafafa" font-family="Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="0.06em">ARCA 01</text>
+                        <text x="18" y="48" fill="#71717a" font-family="JetBrains Mono, monospace" font-size="8">60FPS · CUBIC-OUT</text>
+                    </svg>`
+            },
+            {
+                id: 'rigidbody-rig',
+                title: 'RigidBody Physics Rig',
+                category: 'Physics',
+                desc: 'Attach Cannon.js box colliders, mass constraints, and gravity vectors.',
+                previewSvg: `
+                    <svg viewBox="0 0 220 84" class="w-full h-full">
+                        <rect width="220" height="84" fill="#0c0c0f"/>
+                        <polygon points="110,16 144,32 110,48 76,32" fill="rgba(255,255,255,0.04)" stroke="#a1a1aa" stroke-width="1"/>
+                        <polygon points="76,32 110,48 110,70 76,54" fill="rgba(255,255,255,0.02)" stroke="#52525b" stroke-width="1"/>
+                        <polygon points="144,32 110,48 110,70 144,54" fill="rgba(255,255,255,0.06)" stroke="#71717a" stroke-width="1"/>
+                        <path d="M168 22 V58 M168 58 L163 52 M168 58 L173 52" stroke="#10b981" stroke-width="1.3" fill="none"/>
+                        <text x="176" y="44" fill="#71717a" font-family="JetBrains Mono, monospace" font-size="8">-9.81</text>
+                    </svg>`
+            },
+            {
+                id: 'dolly-path',
+                title: 'Cinematic Dolly Path',
+                category: 'Camera',
+                desc: 'Generate smooth 3D camera frustum tracking along a bezier spline.',
+                previewSvg: `
+                    <svg viewBox="0 0 220 84" class="w-full h-full">
+                        <rect width="220" height="84" fill="#0c0c0f"/>
+                        <path d="M24 62 Q 95 14, 196 36" fill="none" stroke="rgba(255,255,255,0.22)" stroke-dasharray="4 3" stroke-width="1.2"/>
+                        <polygon points="76,34 108,22 108,46" fill="rgba(99,102,241,0.18)" stroke="#6366f1" stroke-width="1"/>
+                        <rect x="64" y="29" width="12" height="10" rx="1.5" fill="#e4e4e7"/>
+                        <circle cx="182" cy="34" r="4" fill="none" stroke="#a1a1aa" stroke-width="1"/>
+                    </svg>`
+            },
+            {
+                id: 'terrain-gen',
+                title: 'Procedural Terrain Gen',
+                category: 'World',
+                desc: 'Build elevated topographic contour meshes with simplex noise.',
+                previewSvg: `
+                    <svg viewBox="0 0 220 84" class="w-full h-full">
+                        <rect width="220" height="84" fill="#0c0c0f"/>
+                        <path d="M16 64 Q 60 32, 110 48 T 204 30" fill="none" stroke="#e4e4e7" stroke-width="1.1" stroke-opacity="0.7"/>
+                        <path d="M16 54 Q 64 20, 112 38 T 204 20" fill="none" stroke="#6366f1" stroke-width="1.1" stroke-opacity="0.8"/>
+                        <path d="M16 74 Q 56 44, 108 58 T 204 42" fill="none" stroke="#52525b" stroke-width="1"/>
+                    </svg>`
+            }
+        ];
+
+        const appState = {
+            sidebarCollapsed: false,
+            sidebarTab: 'vault', // 'vault' | 'skills'
+            activeFileId: 'f1',
+            activeMode: 5,
+            activeCenterTab: 'viewport',
+            viewportTool: 'orbit',
+            inspectMode: false,
+            lightingPreset: 0, // 0: Studio Dark, 1: High Key Neutral, 2: Architectural Rim
+            particlesEnabled: false,
+            terrainOverlay: false,
+            dollyActive: false,
+            signText: 'ARCA HUB',
+            isPlaying: true,
+            currentTime: 4.2,
+            duration: 10.0,
+            pendingPinPos: { x: 40, y: 40 },
+            logs: [
+                '[16:40:01] ACP Engine v2.4 initialized (WebGL2 + Cannon.js)',
+                '[16:40:02] Connected provider: ACP: Claude Code · Opus 4.6',
+                '[16:40:04] Indexed Vault directory (5 project files)',
+                '[16:41:10] Updated signage mesh -> "ARCA HUB"',
+                '[16:41:11] Attached BoxCollider to upper platform (60 FPS)'
+            ]
+        };
+
+        /* =====================================================================
+           2. THREE.JS ARCHITECTURAL STUDIO ENGINE
+        ===================================================================== */
+        let scene, camera, renderer;
+        let sceneGroup = null;
+        let signMesh = null;
+        let primaryActor = null;
+        let physicsBlocks = [];
+        let particleField = null;
+        let ambientLight, keyLight, rimLight;
+
+        let isDragging = false;
+        let prevMouse = { x: 0, y: 0 };
+        let spherical = { theta: 0.72, phi: 1.15, radius: 10.5 };
+
+        function initThreeJS() {
+            const canvas = document.getElementById('three-canvas');
+            const container = document.getElementById('three-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x09090b);
+            scene.fog = new THREE.FogExp2(0x09090b, 0.028);
+
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+            updateCamera();
+
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.setSize(container.clientWidth, container.clientHeight);
+
+            // Clean architectural studio lighting
+            ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+            scene.add(ambientLight);
+
+            keyLight = new THREE.DirectionalLight(0xffffff, 0.95);
+            keyLight.position.set(7, 12, 8);
+            scene.add(keyLight);
+
+            rimLight = new THREE.DirectionalLight(0x6366f1, 0.65);
+            rimLight.position.set(-8, 6, -6);
+            scene.add(rimLight);
+
+            sceneGroup = new THREE.Group();
+            scene.add(sceneGroup);
+
+            buildSceneForMode(appState.activeMode);
+            bindViewportControls(canvas);
+
+            // Smooth canvas resizing when sidebar collapses or window resizes
+            const ro = new ResizeObserver(() => resizeThreeCanvas());
+            ro.observe(container);
+        }
+
+        function resizeThreeCanvas() {
+            const container = document.getElementById('three-container');
+            if (!container || !renderer || !camera) return;
+            const w = container.clientWidth;
+            const h = container.clientHeight;
+            if (w === 0 || h === 0) return;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+
+        function updateCamera() {
+            if (!camera) return;
+            camera.position.x = spherical.radius * Math.sin(spherical.phi) * Math.sin(spherical.theta);
+            camera.position.y = spherical.radius * Math.cos(spherical.phi);
+            camera.position.z = spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta);
+            camera.lookAt(0, 1.1, 0);
+        }
+
+        function createSignTexture(text) {
+            const c = document.createElement('canvas');
+            c.width = 512;
+            c.height = 144;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#111114';
+            ctx.fillRect(0, 0, c.width, c.height);
+            ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(4, 4, c.width - 8, c.height - 8);
+            ctx.font = '600 54px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#fafafa';
+            ctx.fillText(text.toUpperCase(), c.width / 2, c.height / 2);
+            const tex = new THREE.CanvasTexture(c);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function clearScene() {
+            while (sceneGroup.children.length > 0) {
+                sceneGroup.remove(sceneGroup.children[0]);
+            }
+            signMesh = null;
+            primaryActor = null;
+            physicsBlocks = [];
+            particleField = null;
+        }
+
+        function buildSceneForMode(modeId) {
+            if (!sceneGroup) return;
+            clearScene();
+
+            // Subtle architectural floor grid
+            const grid = new THREE.GridHelper(22, 22, 0x3f3f46, 0x18181b);
+            sceneGroup.add(grid);
+
+            if (modeId === 5) {
+                // Mode 5: Game Development Environment
+                const base = new THREE.Mesh(
+                    new THREE.BoxGeometry(6.8, 0.35, 6.8),
+                    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.6, metalness: 0.3 })
+                );
+                base.position.y = 0.175;
+                sceneGroup.add(base);
+
+                // Upper Platform + Collider Wireframe
+                const upper = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.2, 0.28, 2.2),
+                    new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.45, metalness: 0.5 })
+                );
+                upper.position.set(1.4, 2.1, -1.1);
+                sceneGroup.add(upper);
+                sceneGroup.add(new THREE.BoxHelper(upper, 0x6366f1));
+
+                // Signage
+                signMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.0, 0.85, 0.12),
+                    new THREE.MeshBasicMaterial({ map: createSignTexture(appState.signText) })
+                );
+                signMesh.position.set(1.4, 2.95, -1.1);
+                sceneGroup.add(signMesh);
+
+                // Architectural Monolith
+                const mono = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.5, 3.4, 1.5),
+                    new THREE.MeshStandardMaterial({ color: 0x141417, roughness: 0.5, metalness: 0.4 })
+                );
+                mono.position.set(-2.1, 1.7, -1.6);
+                sceneGroup.add(mono);
+                const edges = new THREE.LineSegments(
+                    new THREE.EdgesGeometry(new THREE.BoxGeometry(1.51, 3.41, 1.51)),
+                    new THREE.LineBasicMaterial({ color: 0x3f3f46 })
+                );
+                edges.position.copy(mono.position);
+                sceneGroup.add(edges);
+
+                // Hover Vehicle Proxy
+                primaryActor = new THREE.Group();
+                const body = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.8, 0.42, 0.9),
+                    new THREE.MeshStandardMaterial({ color: 0x27272a, metalness: 0.75, roughness: 0.25 })
+                );
+                const cabin = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.85, 0.28, 0.68),
+                    new THREE.MeshStandardMaterial({ color: 0xe4e4e7, metalness: 0.2, roughness: 0.15 })
+                );
+                cabin.position.set(-0.1, 0.28, 0);
+                primaryActor.add(body, cabin);
+                primaryActor.add(new THREE.BoxHelper(primaryActor, 0x10b981));
+                primaryActor.position.set(-0.4, 1.05, 1.4);
+                sceneGroup.add(primaryActor);
+
+            } else if (modeId === 1) {
+                // Mode 1: ThreeJS Design (PBR Sculpted TorusKnot)
+                primaryActor = new THREE.Mesh(
+                    new THREE.TorusKnotGeometry(1.35, 0.38, 128, 32),
+                    new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.85, roughness: 0.18 })
+                );
+                primaryActor.position.y = 2.0;
+                sceneGroup.add(primaryActor);
+
+                const halo = new THREE.Mesh(
+                    new THREE.TorusGeometry(2.5, 0.02, 16, 100),
+                    new THREE.MeshBasicMaterial({ color: 0x52525b })
+                );
+                halo.rotation.x = Math.PI / 2.2;
+                halo.position.y = 2.0;
+                sceneGroup.add(halo);
+
+            } else if (modeId === 3) {
+                // Mode 3: ThreeJS 3D Asset (Mecha Turntable)
+                primaryActor = new THREE.Group();
+                const plinth = new THREE.Mesh(
+                    new THREE.CylinderGeometry(2.0, 2.2, 0.22, 36),
+                    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5, metalness: 0.4 })
+                );
+                plinth.position.y = 0.11;
+                primaryActor.add(plinth);
+
+                const torso = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.3, 1.45, 0.82),
+                    new THREE.MeshStandardMaterial({ color: 0x3f3f46, metalness: 0.7, roughness: 0.3 })
+                );
+                torso.position.y = 2.15;
+                primaryActor.add(torso);
+
+                const head = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.68, 0.58, 0.68),
+                    new THREE.MeshStandardMaterial({ color: 0x52525b, metalness: 0.7, roughness: 0.25 })
+                );
+                head.position.y = 3.25;
+                primaryActor.add(head);
+
+                const visor = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.52, 0.12, 0.08),
+                    new THREE.MeshBasicMaterial({ color: 0x6366f1 })
+                );
+                visor.position.set(0, 3.28, 0.34);
+                primaryActor.add(visor);
+
+                [-0.36, 0.36].forEach(x => {
+                    const leg = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.36, 1.25, 0.44),
+                        new THREE.MeshStandardMaterial({ color: 0x27272a, metalness: 0.6, roughness: 0.35 })
+                    );
+                    leg.position.set(x, 0.85, 0);
+                    primaryActor.add(leg);
+                });
+                sceneGroup.add(primaryActor);
+
+            } else if (modeId === 4) {
+                // Mode 4: 3D Development (Physics & Axes)
+                sceneGroup.add(new THREE.AxesHelper(3.5));
+                const shades = [0xe4e4e7, 0xa1a1aa, 0x6366f1, 0x52525b];
+                for (let i = 0; i < 4; i++) {
+                    const cube = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.95, 0.95, 0.95),
+                        new THREE.MeshStandardMaterial({ color: shades[i], roughness: 0.3, metalness: 0.5 })
+                    );
+                    cube.position.set((i - 1.5) * 1.65, 1.4, 0);
+                    cube.userData = { phase: i * 1.1 };
+                    sceneGroup.add(cube);
+                    physicsBlocks.push(cube);
+                }
+            }
+
+            if (appState.particlesEnabled) addParticleField();
+            if (appState.terrainOverlay) addTerrainWireframe();
+            applyInspectWireframe();
+        }
+
+        function addParticleField() {
+            const count = 320;
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                pos[i * 3] = (Math.random() - 0.5) * 16;
+                pos[i * 3 + 1] = Math.random() * 9;
+                pos[i * 3 + 2] = (Math.random() - 0.5) * 16;
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({ color: 0xa1a1aa, size: 0.06, transparent: true, opacity: 0.65 });
+            particleField = new THREE.Points(geo, mat);
+            sceneGroup.add(particleField);
+        }
+
+        function addTerrainWireframe() {
+            const geo = new THREE.PlaneGeometry(16, 16, 24, 24);
+            geo.rotateX(-Math.PI / 2);
+            const pos = geo.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                pos.setY(i, Math.sin(x * 0.5) * Math.cos(z * 0.5) * 0.65 - 0.25);
+            }
+            geo.computeVertexNormals();
+            const mesh = new THREE.Mesh(
+                geo,
+                new THREE.MeshBasicMaterial({ color: 0x6366f1, wireframe: true, transparent: true, opacity: 0.35 })
+            );
+            sceneGroup.add(mesh);
+        }
+
+        function applyInspectWireframe() {
+            if (!sceneGroup) return;
+            sceneGroup.traverse(obj => {
+                if (obj.isMesh && obj.material && obj !== signMesh) {
+                    obj.material.wireframe = appState.inspectMode;
+                }
+            });
+        }
+
+        function bindViewportControls(canvas) {
+            canvas.addEventListener('mousedown', (e) => {
+                if (appState.viewportTool === 'annotate') {
+                    openAnnotationPopover(e);
+                    return;
+                }
+                isDragging = true;
+                prevMouse = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mouseup', () => { isDragging = false; });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const dx = e.clientX - prevMouse.x;
+                const dy = e.clientY - prevMouse.y;
+                spherical.theta -= dx * 0.0065;
+                spherical.phi = Math.max(0.25, Math.min(Math.PI / 2.05, spherical.phi - dy * 0.0065));
+                updateCamera();
+                prevMouse = { x: e.clientX, y: e.clientY };
+            });
+
+            canvas.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                spherical.radius = Math.max(4.5, Math.min(20, spherical.radius + e.deltaY * 0.009));
+                updateCamera();
+            }, { passive: false });
+
+            document.getElementById('motion-stage').addEventListener('click', (e) => {
+                if (appState.viewportTool === 'annotate') openAnnotationPopover(e);
+            });
+        }
+
+        let lastTime = performance.now();
+        function animateLoop(now) {
+            requestAnimationFrame(animateLoop);
+            const dt = Math.min((now - lastTime) / 1000, 0.1);
+            lastTime = now;
+
+            if (appState.isPlaying) {
+                appState.currentTime += dt;
+                if (appState.currentTime > appState.duration) appState.currentTime = 0;
+                updateTimelineUI();
+
+                if (appState.dollyActive && !isDragging) {
+                    spherical.theta += dt * 0.32;
+                    updateCamera();
+                }
+
+                if (primaryActor) {
+                    if (appState.activeMode === 5) {
+                        primaryActor.position.y = 1.05 + Math.sin(now * 0.0028) * 0.14;
+                    } else if (appState.activeMode === 1) {
+                        primaryActor.rotation.x += dt * 0.35;
+                        primaryActor.rotation.y += dt * 0.5;
+                    } else if (appState.activeMode === 3) {
+                        primaryActor.rotation.y += dt * 0.5;
+                    }
+                }
+
+                physicsBlocks.forEach(c => {
+                    c.position.y = 0.5 + Math.abs(Math.sin(now * 0.0028 + c.userData.phase)) * 2.1;
+                    c.rotation.x += dt * 0.9;
+                    c.rotation.y += dt * 0.7;
+                });
+
+                if (particleField) {
+                    const pos = particleField.geometry.attributes.position.array;
+                    for (let i = 1; i < pos.length; i += 3) {
+                        pos[i] -= dt * 4.5;
+                        if (pos[i] < 0) pos[i] = 9;
+                    }
+                    particleField.geometry.attributes.position.needsUpdate = true;
+                }
+            }
+
+            if (renderer && scene && camera && appState.activeMode !== 2) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        /* =====================================================================
+           3. SIDEBAR: COLLAPSE, VAULT TILES & SKILLS VISUAL CARDS
+        ===================================================================== */
+        function toggleLeftSidebar() {
+            appState.sidebarCollapsed = !appState.sidebarCollapsed;
+            const sb = document.getElementById('left-sidebar');
+            const icon = document.getElementById('sidebar-toggle-icon');
+            sb.classList.toggle('collapsed', appState.sidebarCollapsed);
+            icon.className = appState.sidebarCollapsed
+                ? 'ti ti-layout-sidebar-left-expand text-[16px]'
+                : 'ti ti-layout-sidebar-left-collapse text-[16px]';
+        }
+
+        function switchSidebarTab(tab) {
+            appState.sidebarTab = tab;
+            const isVault = tab === 'vault';
+            document.getElementById('sidebar-panel-vault').classList.toggle('hidden', !isVault);
+            document.getElementById('sidebar-panel-skills').classList.toggle('hidden', isVault);
+
+            const vBtn = document.getElementById('sidebar-tab-vault');
+            const sBtn = document.getElementById('sidebar-tab-skills');
+            vBtn.className = isVault
+                ? 'h-7 rounded-[5px] text-[12px] font-medium flex items-center justify-center gap-1.5 bg-elevated t-primary border b-subtle transition'
+                : 'h-7 rounded-[5px] text-[12px] font-medium flex items-center justify-center gap-1.5 t-muted hover:t-secondary border border-transparent transition';
+            sBtn.className = !isVault
+                ? 'h-7 rounded-[5px] text-[12px] font-medium flex items-center justify-center gap-1.5 bg-elevated t-primary border b-subtle transition'
+                : 'h-7 rounded-[5px] text-[12px] font-medium flex items-center justify-center gap-1.5 t-muted hover:t-secondary border border-transparent transition';
+        }
+
+        function openSkillsFromComposer() {
+            if (appState.sidebarCollapsed) toggleLeftSidebar();
+            switchSidebarTab('skills');
+        }
+
+        function getVaultThumbnailSvg(type) {
+            if (type === 'scene') {
+                return `<svg viewBox="0 0 110 56" class="w-full h-full"><rect width="110" height="56" fill="#0d0d10"/><path d="M10 44 L55 24 L100 44" fill="none" stroke="#27272a" stroke-width="1"/><rect x="44" y="16" width="22" height="14" fill="#18181b" stroke="#6366f1" stroke-width="1"/><rect x="24" y="28" width="16" height="16" fill="#18181b" stroke="#3f3f46" stroke-width="1"/></svg>`;
+            }
+            if (type === 'motion') {
+                return `<svg viewBox="0 0 110 56" class="w-full h-full"><rect width="110" height="56" fill="#0d0d10"/><text x="55" y="28" text-anchor="middle" fill="#e4e4e7" font-family="Inter,sans-serif" font-size="10" font-weight="600">INTRO</text><path d="M22 40 H88" stroke="#27272a" stroke-width="2"/><path d="M22 40 H58" stroke="#e4e4e7" stroke-width="2"/></svg>`;
+            }
+            if (type === 'design') {
+                return `<svg viewBox="0 0 110 56" class="w-full h-full"><rect width="110" height="56" fill="#0d0d10"/><circle cx="55" cy="28" r="14" fill="none" stroke="#a1a1aa" stroke-width="1"/><ellipse cx="55" cy="28" rx="14" ry="5" fill="none" stroke="#52525b" stroke-width="1"/></svg>`;
+            }
+            if (type === 'asset') {
+                return `<svg viewBox="0 0 110 56" class="w-full h-full"><rect width="110" height="56" fill="#0d0d10"/><polygon points="55,10 73,20 73,38 55,48 37,38 37,20" fill="#18181b" stroke="#71717a" stroke-width="1"/><path d="M55,10 V48 M37,20 L73,38" stroke="#27272a" stroke-width="0.9"/></svg>`;
+            }
+            return `<svg viewBox="0 0 110 56" class="w-full h-full"><rect width="110" height="56" fill="#0d0d10"/><text x="55" y="32" text-anchor="middle" fill="#71717a" font-family="JetBrains Mono,monospace" font-size="11">{ }</text></svg>`;
+        }
+
+        function renderVaultTiles() {
+            const q = (document.getElementById('vault-search')?.value || '').toLowerCase();
+            const grid = document.getElementById('vault-grid');
+            const filtered = vaultFiles.filter(f => f.name.toLowerCase().includes(q) || f.label.toLowerCase().includes(q));
+            document.getElementById('vault-file-count').textContent = `${vaultFiles.length} items`;
+
+            let html = filtered.map(f => {
+                const active = f.id === appState.activeFileId;
+                return `
+                    <button onclick="selectVaultFile('${f.id}')" class="group text-left rounded-md p-1.5 border transition flex flex-col gap-1.5 ${active ? 'bg-elevated border-[#6366f1]' : 'bg-base/60 b-subtle hover:b-default'}">
+                        <div class="w-full h-14 rounded overflow-hidden border b-subtle relative">
+                            ${getVaultThumbnailSvg(f.thumbType)}
+                            ${active ? '<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#6366f1]"></span>' : ''}
+                        </div>
+                        <div class="px-0.5 min-w-0">
+                            <div class="text-[11px] font-medium t-primary truncate">${f.name}</div>
+                            <div class="text-[10px] t-muted truncate">${f.label}</div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+
+            html += `
+                <button onclick="openNewFileModal()" class="rounded-md p-2 border border-dashed b-default hover:b-strong bg-transparent hover-surface transition flex flex-col items-center justify-center gap-1 min-h-[96px] t-muted hover:t-primary">
+                    <i class="ti ti-plus text-[16px]"></i>
+                    <span class="text-[11px] font-medium">New File / Asset</span>
+                </button>
+            `;
+            grid.innerHTML = html;
+        }
+
+        function renderSkillsList() {
+            const q = (document.getElementById('skills-search')?.value || '').toLowerCase();
+            const list = document.getElementById('skills-list');
+            const filtered = SKILLS.filter(s => s.title.toLowerCase().includes(q) || s.category.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q));
+
+            list.innerHTML = filtered.map(s => `
+                <div onclick="applySkill('${s.id}')" class="group rounded-lg bg-base border b-subtle hover:b-strong overflow-hidden cursor-pointer transition">
+                    <div class="w-full h-[84px] border-b b-subtle overflow-hidden">
+                        ${s.previewSvg}
+                    </div>
+                    <div class="p-2.5 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[12px] font-medium t-primary truncate">${s.title}</span>
+                            <span class="font-mono text-[9px] uppercase px-1.5 py-0.5 rounded bg-elevated border b-subtle t-muted shrink-0">${s.category}</span>
+                        </div>
+                        <p class="text-[11px] t-muted leading-snug line-clamp-2">${s.desc}</p>
+                        <div class="pt-1 flex items-center justify-between text-[11px] t-secondary group-hover:t-primary">
+                            <span class="font-mono text-[10px]">Apply to viewport</span>
+                            <i class="ti ti-arrow-up-right text-[13px]"></i>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function applySkill(skillId) {
+            const skill = SKILLS.find(s => s.id === skillId);
+            if (!skill) return;
+
+            if (skillId === 'pbr-shader') {
+                switchMode(1);
+                appState.lightingPreset = 2;
+                applyLightingPreset();
+            } else if (skillId === 'kinetic-motion') {
+                switchMode(2);
+                if (!appState.isPlaying) togglePlayback();
+            } else if (skillId === 'rigidbody-rig') {
+                switchMode(4);
+                appState.inspectMode = true;
+                applyInspectWireframe();
+            } else if (skillId === 'dolly-path') {
+                appState.dollyActive = !appState.dollyActive;
+                if (appState.activeMode === 2) switchMode(5);
+            } else if (skillId === 'terrain-gen') {
+                appState.terrainOverlay = true;
+                if (appState.activeMode === 2) switchMode(5);
+                else buildSceneForMode(appState.activeMode);
+            }
+
+            dispatchAgentPrompt(`Apply skill: ${skill.title} (${skill.category})`);
+            showToast(`Skill applied: ${skill.title}`);
+        }
+
+        /* =====================================================================
+           4. MODE PICKER & NAVIGATION
+        ===================================================================== */
+        function renderModeDropdown() {
+            const list = document.getElementById('mode-options-list');
+            list.innerHTML = Object.values(MODES).map(m => {
+                const active = m.id === appState.activeMode;
+                return `
+                    <button onclick="switchMode(${m.id})" class="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left text-[12px] transition ${active ? 'bg-elevated t-primary font-medium' : 't-secondary hover-surface'}">
+                        <i class="ti ${m.icon} text-[14px] ${active ? 'text-[#6366f1]' : 't-muted'}"></i>
+                        <span class="flex-1 truncate">${m.id}. ${m.name}</span>
+                        ${active ? '<i class="ti ti-check text-[13px] text-[#6366f1]"></i>' : ''}
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function toggleModeDropdown() {
+            document.getElementById('mode-dropdown-menu').classList.toggle('hidden');
+        }
+
+        function selectVaultFile(fileId) {
+            const f = vaultFiles.find(x => x.id === fileId);
+            if (!f) return;
+            appState.activeFileId = f.id;
+            switchMode(f.mode, f.name);
+        }
+
+        function switchMode(modeId, fileName = null) {
+            appState.activeMode = modeId;
+            document.getElementById('mode-dropdown-menu').classList.add('hidden');
+
+            if (!fileName) {
+                const match = vaultFiles.find(f => f.mode === modeId);
+                if (match) {
+                    appState.activeFileId = match.id;
+                    fileName = match.name;
+                } else {
+                    fileName = `Untitled_Mode_${modeId}`;
+                }
+            }
+
+            const m = MODES[modeId];
+            document.getElementById('active-mode-icon').className = `ti ${m.icon} text-[#6366f1]`;
+            document.getElementById('active-mode-label').textContent = m.name;
+            document.getElementById('breadcrumb-file').textContent = fileName;
+
+            const isMotion = modeId === 2;
+            document.getElementById('three-container').classList.toggle('hidden', isMotion);
+            document.getElementById('motion-stage').classList.toggle('hidden', !isMotion);
+            document.getElementById('tab-viewport-icon').className = isMotion ? 'ti ti-movie text-[14px]' : 'ti ti-cube text-[14px]';
+
+            if (!isMotion) {
+                buildSceneForMode(modeId);
+                resizeThreeCanvas();
+            }
+
+            updateCodeView(modeId, fileName);
+            renderVaultTiles();
+            renderModeDropdown();
+            appendSystemLog(`Focus mode switched -> ${m.name} (${fileName})`);
+        }
+
+        /* =====================================================================
+           5. DIRECT ANNOTATIONS, INLINE TEXT & VIEWPORT TOOLS
+        ===================================================================== */
+        function setViewportTool(tool) {
+            appState.viewportTool = tool;
+            const orbitBtn = document.getElementById('tool-orbit');
+            const annBtn = document.getElementById('tool-annotate');
+            const vp = document.getElementById('view-viewport');
+
+            const activeCls = 'h-7 px-2.5 rounded-md text-[12px] font-medium bg-elevated t-primary border b-subtle flex items-center gap-1.5 transition';
+            const idleCls = 'h-7 px-2.5 rounded-md text-[12px] font-medium t-secondary hover-surface border border-transparent flex items-center gap-1.5 transition';
+
+            orbitBtn.className = tool === 'orbit' ? activeCls : idleCls;
+            annBtn.className = tool === 'annotate' ? activeCls : idleCls;
+            vp.classList.toggle('cursor-annotate', tool === 'annotate');
+
+            if (tool === 'annotate') showToast('Annotate mode: Click anywhere on viewport to drop a pin');
+            else closeAnnotationPopover();
+        }
+
+        function openAnnotationPopover(e) {
+            const rect = document.getElementById('view-viewport').getBoundingClientRect();
+            const x = Math.min(Math.max(e.clientX - rect.left, 16), rect.width - 270);
+            const y = Math.min(Math.max(e.clientY - rect.top, 16), rect.height - 130);
+            appState.pendingPinPos = { x, y };
+
+            const pop = document.getElementById('annotation-popover');
+            pop.style.left = `${x}px`;
+            pop.style.top = `${y}px`;
+            document.getElementById('popover-time').textContent = formatTime(appState.currentTime);
+            pop.classList.remove('hidden');
+            const inp = document.getElementById('popover-input');
+            inp.value = '';
+            inp.focus();
+        }
+
+        function closeAnnotationPopover() {
+            document.getElementById('annotation-popover').classList.add('hidden');
+        }
+
+        function submitNewAnnotation() {
+            const text = document.getElementById('popover-input').value.trim();
+            if (!text) return;
+            const { x, y } = appState.pendingPinPos;
+            const ts = formatTime(appState.currentTime);
+
+            const pin = document.createElement('div');
+            pin.className = 'absolute pointer-events-auto max-w-[220px]';
+            pin.style.left = `${x}px`;
+            pin.style.top = `${y}px`;
+            pin.innerHTML = `
+                <div class="studio-glass border b-default rounded-lg p-2 shadow-xl text-[11px]">
+                    <div class="flex items-center justify-between gap-2 mb-0.5">
+                        <span class="font-medium t-primary">Pin</span>
+                        <span class="font-mono text-[10px] t-muted">@${ts}</span>
+                    </div>
+                    <p class="t-secondary leading-snug">${escapeHtml(text)}</p>
+                </div>
+                <div class="w-2 h-2 rounded-full bg-[#e4e4e7] border border-[#09090b] mt-1 ml-2"></div>
+            `;
+            document.getElementById('custom-pins-container').appendChild(pin);
+            closeAnnotationPopover();
+            setViewportTool('orbit');
+            dispatchAgentPrompt(`[Pin @${ts}] ${text}`);
+        }
+
+        function startInlineTextEdit() {
+            document.getElementById('inline-text-display').classList.add('hidden');
+            document.getElementById('inline-text-editor').classList.remove('hidden');
+            const inp = document.getElementById('inline-text-input');
+            inp.value = appState.signText;
+            inp.focus();
+            inp.select();
+        }
+
+        function cancelInlineTextEdit() {
+            document.getElementById('inline-text-editor').classList.add('hidden');
+            document.getElementById('inline-text-display').classList.remove('hidden');
+        }
+
+        function handleInlineTextKey(e) {
+            if (e.key === 'Enter') commitInlineTextEdit();
+            if (e.key === 'Escape') cancelInlineTextEdit();
+        }
+
+        function commitInlineTextEdit() {
+            const val = document.getElementById('inline-text-input').value.trim();
+            if (!val) return cancelInlineTextEdit();
+            updateSceneText(val);
+            cancelInlineTextEdit();
+            dispatchAgentPrompt(`Inline edit signage text -> '${val}'`, true);
+        }
+
+        function updateSceneText(txt) {
+            appState.signText = txt;
+            document.getElementById('inline-text-value').textContent = txt;
+            document.getElementById('timeline-marker-label').textContent = txt;
+            document.getElementById('motion-headline').textContent = txt;
+            if (signMesh) {
+                signMesh.material.map = createSignTexture(txt);
+                signMesh.material.needsUpdate = true;
+            }
+        }
+
+        function toggleInspectMode() {
+            appState.inspectMode = !appState.inspectMode;
+            const btn = document.getElementById('tool-inspect');
+            btn.classList.toggle('bg-elevated', appState.inspectMode);
+            btn.classList.toggle('t-primary', appState.inspectMode);
+            applyInspectWireframe();
+            appendSystemLog(`Inspect wireframe: ${appState.inspectMode ? 'enabled' : 'disabled'}`);
+        }
+
+        function cycleLighting() {
+            appState.lightingPreset = (appState.lightingPreset + 1) % 3;
+            applyLightingPreset();
+        }
+
+        function applyLightingPreset() {
+            const badge = document.getElementById('lighting-badge');
+            if (appState.lightingPreset === 0) {
+                badge.textContent = 'Studio Dark';
+                ambientLight.intensity = 0.45;
+                keyLight.intensity = 0.95;
+                rimLight.color.setHex(0x6366f1);
+                scene.background.setHex(0x09090b);
+            } else if (appState.lightingPreset === 1) {
+                badge.textContent = 'Neutral Key';
+                ambientLight.intensity = 0.85;
+                keyLight.intensity = 1.1;
+                rimLight.color.setHex(0xffffff);
+                scene.background.setHex(0x141418);
+            } else {
+                badge.textContent = 'Architectural Rim';
+                ambientLight.intensity = 0.25;
+                keyLight.intensity = 0.65;
+                rimLight.color.setHex(0x10b981);
+                scene.background.setHex(0x070709);
+            }
+            appendSystemLog(`Studio lighting -> ${badge.textContent}`);
+        }
+
+        /* =====================================================================
+           6. TIMELINE, TABS & CODE VIEW
+        ===================================================================== */
+        function formatTime(sec) {
+            const s = Math.floor(sec);
+            const tenths = Math.floor((sec - s) * 10);
+            return `00:${s < 10 ? '0' : ''}${s}.${tenths}`;
+        }
+
+        function updateTimelineUI() {
+            const pct = (appState.currentTime / appState.duration) * 100;
+            document.getElementById('timeline-progress').style.width = `${pct}%`;
+            document.getElementById('timeline-playhead').style.left = `${pct}%`;
+            document.getElementById('timeline-time-display').textContent = formatTime(appState.currentTime);
+
+            const frame = String(Math.floor(appState.currentTime * 60)).padStart(4, '0');
+            const readout = document.getElementById('motion-frame-readout');
+            if (readout) readout.textContent = `FRAME ${frame} / 0600`;
+        }
+
+        function handleTimelineClick(e) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = Math.min(Math.max((e.clientX - rect.left) / rect.width, 0), 1);
+            seekTimeline(ratio * appState.duration);
+        }
+
+        function seekTimeline(sec) {
+            appState.currentTime = Math.min(Math.max(sec, 0), appState.duration);
+            updateTimelineUI();
+        }
+
+        function togglePlayback() {
+            appState.isPlaying = !appState.isPlaying;
+            const icon = appState.isPlaying ? 'ti-player-pause' : 'ti-player-play';
+            document.getElementById('timeline-play-icon').className = `ti ${icon} text-[13px]`;
+            document.getElementById('top-run-icon').className = `ti ${icon} text-[13px]`;
+            document.getElementById('top-run-label').textContent = appState.isPlaying ? 'Running' : 'Run';
+            document.getElementById('motion-stage').classList.toggle('paused-anim', !appState.isPlaying);
+        }
+
+        function switchCenterTab(tab) {
+            appState.activeCenterTab = tab;
+            ['viewport', 'code', 'logs'].forEach(t => {
+                document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+                const btn = document.getElementById(`tab-${t}`);
+                if (t === tab) {
+                    btn.classList.add('border-[#fafafa]', 't-primary');
+                    btn.classList.remove('border-transparent', 't-muted');
+                } else {
+                    btn.classList.remove('border-[#fafafa]', 't-primary');
+                    btn.classList.add('border-transparent', 't-muted');
+                }
+            });
+            if (tab === 'viewport') resizeThreeCanvas();
+        }
+
+        function updateCodeView(modeId, fileName) {
+            document.getElementById('code-view-filename').textContent = `${fileName} (${MODES[modeId].short})`;
+            const el = document.getElementById('code-view-content');
+            if (modeId === 2) {
+                el.textContent = `<!-- Arca Motion Engine: ${fileName} -->
+<div class="motion-frame" data-fps="60" data-duration="10s">
+  <span class="kicker">HTML Motion Engine · 1080p 60FPS</span>
+  <h1 class="kinetic-title" data-ease="cubic-out">${appState.signText}</h1>
+</div>`;
+            } else {
+                el.textContent = `// Arca Studio ACP Module — ${fileName}
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+
+export function mountScene(scene, world) {
+  const signage = createSignMesh("${appState.signText}");
+  signage.position.set(1.4, 2.95, -1.1);
+  scene.add(signage);
+
+  const collider = new CANNON.Body({ mass: 0 });
+  collider.addShape(new CANNON.Box(new CANNON.Vec3(1.6, 0.14, 1.1)));
+  world.addBody(collider);
+
+  return { fps: 60, particles: ${appState.particlesEnabled}, terrain: ${appState.terrainOverlay} };
+}`;
+            }
+        }
+
+        function copyActiveCode() {
+            const ta = document.createElement('textarea');
+            ta.value = document.getElementById('code-view-content').textContent;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            showToast('Source code copied');
+        }
+
+        /* =====================================================================
+           7. ARCA COPILOT & ACP STREAM
+        ===================================================================== */
+        function onProviderChange(val) {
+            appendSystemLog(`ACP provider switched -> ${val}`);
+            showToast(`Provider: ${val}`);
+        }
+
+        function sendChatPrompt() {
+            const inp = document.getElementById('chat-input');
+            const prompt = inp.value.trim();
+            if (!prompt) return;
+            inp.value = '';
+            dispatchAgentPrompt(prompt);
+        }
+
+        function quickAction(action) {
+            if (action === 'wireframe') {
+                toggleInspectMode();
+                dispatchAgentPrompt('Toggle wireframe inspection overlay');
+            } else if (action === 'particles') {
+                appState.particlesEnabled = !appState.particlesEnabled;
+                if (appState.activeMode !== 2) buildSceneForMode(appState.activeMode);
+                dispatchAgentPrompt(appState.particlesEnabled ? 'Add procedural particle field to viewport' : 'Remove particle field from viewport');
+            } else if (action === 'lighting') {
+                cycleLighting();
+                dispatchAgentPrompt('Switch studio lighting preset');
+            }
+        }
+
+        function dispatchAgentPrompt(prompt, isInline = false) {
+            const feed = document.getElementById('chat-feed');
+
+            const userRow = document.createElement('div');
+            userRow.className = 'flex justify-end';
+            userRow.innerHTML = `<div class="bg-elevated border b-subtle rounded-lg px-3 py-2 t-primary max-w-[92%] leading-relaxed">${escapeHtml(prompt)}</div>`;
+            feed.appendChild(userRow);
+
+            const lower = prompt.toLowerCase();
+            if (lower.includes('wireframe')) {
+                if (!appState.inspectMode) toggleInspectMode();
+            } else if (lower.includes('particle') || lower.includes('rain')) {
+                if (!appState.particlesEnabled) { appState.particlesEnabled = true; if (appState.activeMode !== 2) buildSceneForMode(appState.activeMode); }
+            } else if (lower.includes('light')) {
+                cycleLighting();
+            } else if (!isInline) {
+                const match = prompt.match(/['"]([^'"]+)['"]/);
+                if (match && match[1]) updateSceneText(match[1]);
+            }
+
+            const streamId = `acp-${Date.now()}`;
+            const agentWrap = document.createElement('div');
+            agentWrap.className = 'space-y-2';
+            agentWrap.innerHTML = `
+                <div id="${streamId}" class="bg-base border b-subtle rounded-lg p-2.5 space-y-1.5 font-mono text-[11px]">
+                    <div class="flex items-center justify-between text-[10px] t-muted pb-1 border-b b-subtle">
+                        <span class="flex items-center gap-1.5"><i class="ti ti-loader-2 animate-spin text-[12px]"></i> ACP Execution</span>
+                        <span>running</span>
+                    </div>
+                </div>
+            `;
+            feed.appendChild(agentWrap);
+            feed.scrollTop = feed.scrollHeight;
+
+            const provider = document.getElementById('acp-provider-select').value.split('·')[0].trim();
+            const steps = [
+                `Dispatching via ${provider}`,
+                `Mutating scene graph (${MODES[appState.activeMode].short})`,
+                'Recompiled WebGL2 buffers (60 FPS)'
+            ];
+
+            steps.forEach((step, idx) => {
+                setTimeout(() => {
+                    const box = document.getElementById(streamId);
+                    if (!box) return;
+                    const row = document.createElement('div');
+                    row.className = 'flex items-center justify-between t-secondary';
+                    row.innerHTML = `<span class="flex items-center gap-1.5 truncate"><i class="ti ti-terminal text-[12px] t-muted"></i> ${step}</span><i class="ti ti-circle-check text-[13px] text-[#10b981] shrink-0"></i>`;
+                    box.appendChild(row);
+                    feed.scrollTop = feed.scrollHeight;
+
+                    if (idx === steps.length - 1) {
+                        const hdr = box.firstElementChild;
+                        hdr.innerHTML = `<span class="flex items-center gap-1.5"><i class="ti ti-cpu text-[12px]"></i> ACP Execution</span><span>0.9s</span>`;
+                        const reply = document.createElement('div');
+                        reply.className = 't-secondary leading-relaxed px-1';
+                        reply.textContent = 'Changes applied to the active viewport and synchronized with the code AST.';
+                        agentWrap.appendChild(reply);
+                        feed.scrollTop = feed.scrollHeight;
+                        appendSystemLog(`ACP completed: ${prompt.slice(0, 44)}`);
+                    }
+                }, (idx + 1) * 320);
+            });
+        }
+
+        /* =====================================================================
+           8. MODALS, LOGS & UTILITIES
+        ===================================================================== */
+        function openNewFileModal() {
+            document.getElementById('new-file-modal').classList.remove('hidden');
+            document.getElementById('new-file-name').focus();
+        }
+        function closeNewFileModal() { document.getElementById('new-file-modal').classList.add('hidden'); }
+        function createNewVaultTile() {
+            const raw = document.getElementById('new-file-name').value.trim();
+            const modeId = parseInt(document.getElementById('new-file-mode').value, 10);
+            const ext = { 1: '.threejs', 2: '.html', 3: '.asset', 4: '.dev', 5: '.scene' }[modeId];
+            const thumb = { 1: 'design', 2: 'motion', 3: 'asset', 4: 'dev', 5: 'scene' }[modeId];
+            const name = raw || `Project_${vaultFiles.length + 1}${ext}`;
+            const id = `f${Date.now()}`;
+            vaultFiles.push({ id, name, mode: modeId, label: MODES[modeId].short, thumbType: thumb });
+            document.getElementById('new-file-name').value = '';
+            closeNewFileModal();
+            selectVaultFile(id);
+            showToast(`Created ${name}`);
+        }
+
+        function openExportModal() { document.getElementById('export-modal').classList.remove('hidden'); }
+        function closeExportModal() { document.getElementById('export-modal').classList.add('hidden'); }
+        function runExport(fmt) {
+            closeExportModal();
+            appendSystemLog(`Export queued -> ${fmt}`);
+            showToast(`Exporting ${fmt}...`);
+        }
+
+        function appendSystemLog(msg) {
+            const ts = new Date().toTimeString().split(' ')[0];
+            appState.logs.unshift(`[${ts}] ${msg}`);
+            renderSystemLogs();
+        }
+
+        function renderSystemLogs() {
+            document.getElementById('logs-count-badge').textContent = appState.logs.length;
+            document.getElementById('system-logs-list').innerHTML = appState.logs
+                .map(l => `<div class="px-2.5 py-1.5 rounded bg-surface border b-subtle t-secondary">${escapeHtml(l)}</div>`)
+                .join('');
+        }
+
+        let toastTimer;
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.add('hidden'), 2500);
+        }
+
+        function escapeHtml(s) {
+            return s.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
+
+        document.addEventListener('click', (e) => {
+            const wrap = document.getElementById('mode-dropdown-wrapper');
+            if (wrap && !wrap.contains(e.target)) {
+                document.getElementById('mode-dropdown-menu').classList.add('hidden');
+            }
+        });
+
+        /* =====================================================================
+           9. BOOTSTRAP
+        ===================================================================== */
+        window.onload = function () {
+            renderVaultTiles();
+            renderSkillsList();
+            renderModeDropdown();
+            renderSystemLogs();
+            updateCodeView(appState.activeMode, 'Level_01.scene');
+            updateTimelineUI();
+            initThreeJS();
+            requestAnimationFrame(animateLoop);
+        };
+    </script>
+</body>
+</html>

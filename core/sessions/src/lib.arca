@@ -1,0 +1,163 @@
+/// Persistent Project & Multi-Session History Manager (`caps = ["Fs", "Env"]`).
+/// Supports 1 Project -> N Sessions with real JSONL message transcripts stored at `~/.arca-studio/sessions/`.
+
+import { StringVec } from "std/collections"
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import { get as json_get, quote as json_quote } from "std/json"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, replace as str_replace,
+    split as str_split, split_count as str_split_count, parse_i64, to_string, left as str_left
+} from "std/string"
+
+export function sessions_dir(): string needs { Env } {
+    const h = env_get("HOME")
+    if (str_len(h) == 0) { return ".arca-studio/sessions" }
+    return `${h}/.arca-studio/sessions`
+}
+
+export function sessions_index_path(): string needs { Env } {
+    return `${sessions_dir()}/sessions.tsv`
+}
+
+function sanitize_cell(s: string): string {
+    const a = str_replace(s, "\t", " ")
+    const b = str_replace(a, "\n", " ")
+    return str_replace(b, "\r", " ")
+}
+
+/// Load all sessions from `~/.arca-studio/sessions/sessions.tsv`.
+export function sessions_load(
+    ids: StringVec,
+    projects: StringVec,
+    modes: StringVec,
+    files: StringVec,
+    titles: StringVec,
+    counts: StringVec,
+    updated: StringVec
+): i64 needs { Fs, Env } {
+    ids.clear(); projects.clear(); modes.clear(); files.clear()
+    titles.clear(); counts.clear(); updated.clear()
+    const p = sessions_index_path()
+    if (!fs_exists(p)) { return 0 }
+    const raw = fs_read(p)
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while (i < n) {
+        const line = str_trim(str_split(raw, "\n", i))
+        if (str_len(line) > 0 && str_split_count(line, "\t") >= 7) {
+            ids.push(str_trim(str_split(line, "\t", 0)))
+            projects.push(str_trim(str_split(line, "\t", 1)))
+            modes.push(str_trim(str_split(line, "\t", 2)))
+            files.push(str_trim(str_split(line, "\t", 3)))
+            titles.push(str_trim(str_split(line, "\t", 4)))
+            counts.push(str_trim(str_split(line, "\t", 5)))
+            updated.push(str_trim(str_split(line, "\t", 6)))
+        }
+        i = i + 1
+    }
+    return ids.len()
+}
+
+export function sessions_save_index(
+    ids: StringVec,
+    projects: StringVec,
+    modes: StringVec,
+    files: StringVec,
+    titles: StringVec,
+    counts: StringVec,
+    updated: StringVec
+): bool needs { Fs, Env } {
+    const _mk = fs_mkdir_all(sessions_dir())
+    let out = ""
+    let i: i64 = 0
+    while (i < ids.len()) {
+        out = out
+            + `${sanitize_cell(ids.get(i))}\t`
+            + `${sanitize_cell(projects.get(i))}\t`
+            + `${sanitize_cell(modes.get(i))}\t`
+            + `${sanitize_cell(files.get(i))}\t`
+            + `${sanitize_cell(titles.get(i))}\t`
+            + `${sanitize_cell(counts.get(i))}\t`
+            + `${sanitize_cell(updated.get(i))}\n`
+        i = i + 1
+    }
+    return fs_write(sessions_index_path(), out)
+}
+
+export function session_transcript_path(session_id: string): string needs { Env } {
+    return `${sessions_dir()}/${session_id}.jsonl`
+}
+
+export function session_save_messages(
+    session_id: string,
+    roles: StringVec,
+    texts: StringVec,
+    tools: StringVec
+): bool needs { Fs, Env } {
+    if (str_len(session_id) == 0) { return false }
+    const _mk = fs_mkdir_all(sessions_dir())
+    let out = ""
+    let i: i64 = 0
+    while (i < roles.len()) {
+        const tl = if i < tools.len() { tools.get(i) } else { "" }
+        out = out + `{"role":${json_quote(roles.get(i))},"text":${json_quote(texts.get(i))},"tool":${json_quote(tl)}}\n`
+        i = i + 1
+    }
+    return fs_write(session_transcript_path(session_id), out)
+}
+
+export function session_load_messages(
+    session_id: string,
+    roles: StringVec,
+    texts: StringVec,
+    tools: StringVec
+): i64 needs { Fs, Env } {
+    roles.clear(); texts.clear(); tools.clear()
+    if (str_len(session_id) == 0) { return 0 }
+    const p = session_transcript_path(session_id)
+    if (!fs_exists(p)) { return 0 }
+    const raw = fs_read(p)
+    const n = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while (i < n) {
+        const line = str_trim(str_split(raw, "\n", i))
+        if (str_len(line) > 0) {
+            const r = str_trim(json_get(line, "role"))
+            const t = json_get(line, "text")
+            const tl = json_get(line, "tool")
+            if (str_len(r) > 0 && !str_eq(r, "null")) {
+                roles.push(r)
+                texts.push(if str_eq(t, "null") { "" } else { t })
+                tools.push(if str_eq(tl, "null") { "" } else { tl })
+            }
+        }
+        i = i + 1
+    }
+    return roles.len()
+}
+
+export function session_make_title(first_prompt: string): string {
+    const clean = str_trim(sanitize_cell(first_prompt))
+    if (str_len(clean) == 0) { return "New Session" }
+    if (str_len(clean) > 36) { return `${str_left(clean, 36)}...` }
+    return clean
+}
+
+export function session_format_age(updated_ms: i64, now_ms: i64): string {
+    const diff_s = (now_ms - updated_ms) / 1000
+    if (diff_s < 60) { return "just now" }
+    if (diff_s < 3600) { return `${diff_s / 60}m ago` }
+    if (diff_s < 86400) { return `${diff_s / 3600}h ago` }
+    return `${diff_s / 86400}d ago`
+}
+
+export function session_count_for_project(projects: StringVec, project: string): i64 {
+    let c: i64 = 0
+    let i: i64 = 0
+    while (i < projects.len()) {
+        if (str_eq(projects.get(i), project)) { c = c + 1 }
+        i = i + 1
+    }
+    return c
+}

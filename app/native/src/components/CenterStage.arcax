@@ -1,0 +1,161 @@
+/// Center Stage: Viewport (Empty Canvas / Live WKWebView) | Code | Logs with controlled scrolling.
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Scroll, CodeBlock, Spacer, cn } from "ui"
+import {
+    icon_eye, icon_code, icon_terminal, icon_copy, icon_move, icon_pin_plus, icon_focus, icon_sun, icon_refresh
+} from "@/app/native/pkg/icons"
+import { mode_name, mode_renderer_label, lighting_name, starter_source_for_mode } from "@/core/scene_doc"
+import {
+    studio_get, studio_save, studio_clamp_scroll, active_file_name, studio_return_to_host,
+    act_set_tool, act_toggle_wireframe, act_cycle_lighting
+} from "../store/studio_state.arca"
+import { clipboard_write } from "native"
+
+export function CenterStage(): Element {
+    const s = studio_get()
+    const src = starter_source_for_mode(s.active_mode, active_file_name(s), s.sign_text, s.particles, s.terrain)
+
+    return (
+        <Col className="flex-1 h-full bg-base overflow-hidden">
+            <Row className="w-full h-[36px] px-3 gap-1 bg-surface border-b border-subtle items-center shrink-0">
+                <Row
+                    className={cn("h-full px-3 gap-1.5 items-center border-b-2 cursor-pointer",
+                        s.center_tab == 0 ? "border-primary" : "border-transparent hover:bg-hover")}
+                    onClick={() => { const st = studio_get(); st.center_tab = 0; studio_save(st) }}
+                >
+                    <Icon iconId={icon_eye()} size={13.0} className={s.center_tab == 0 ? "text-primary" : "text-muted"} />
+                    <Text className={cn("text-xs font-medium", s.center_tab == 0 ? "text-primary" : "text-muted")}>Viewport</Text>
+                </Row>
+
+                <Row
+                    className={cn("h-full px-3 gap-1.5 items-center border-b-2 cursor-pointer",
+                        s.center_tab == 1 ? "border-primary" : "border-transparent hover:bg-hover")}
+                    onClick={() => { const st = studio_get(); st.center_tab = 1; studio_save(st) }}
+                >
+                    <Icon iconId={icon_code()} size={13.0} className={s.center_tab == 1 ? "text-primary" : "text-muted"} />
+                    <Text className={cn("text-xs font-medium", s.center_tab == 1 ? "text-primary" : "text-muted")}>Code</Text>
+                </Row>
+
+                <Row
+                    className={cn("h-full px-3 gap-1.5 items-center border-b-2 cursor-pointer",
+                        s.center_tab == 2 ? "border-primary" : "border-transparent hover:bg-hover")}
+                    onClick={() => { const st = studio_get(); st.center_tab = 2; studio_save(st) }}
+                >
+                    <Icon iconId={icon_terminal()} size={13.0} className={s.center_tab == 2 ? "text-primary" : "text-muted"} />
+                    <Text className={cn("text-xs font-medium", s.center_tab == 2 ? "text-primary" : "text-muted")}>Logs</Text>
+                    <Row className="h-4 px-1.5 rounded bg-elevated border border-subtle items-center">
+                        <Text className="text-[10px] font-mono text-muted">{`${s.logs.len()}`}</Text>
+                    </Row>
+                </Row>
+
+                <Spacer />
+
+                {s.viewing_external_html && (
+                    <Row
+                        className="h-6 px-2.5 mr-2 gap-1.5 rounded-md bg-accent-soft hover:bg-elevated border border-accent items-center cursor-pointer shrink-0"
+                        onClick={studio_return_to_host}
+                    >
+                        <Icon iconId={icon_refresh()} size={11.5} className="text-accent" />
+                        <Text className="text-[10px] font-mono text-accent">Native Metal</Text>
+                    </Row>
+                )}
+
+                <Row className="gap-2.5 items-center shrink-0 pr-1">
+                    <Row className="h-6 px-3.5 rounded-md bg-elevated border border-subtle items-center shrink-0">
+                        <Text className="text-[10px] font-mono text-accent">
+                            {if s.empty_canvas { "Empty Canvas" } else { "Native Metal · JSC" }}
+                        </Text>
+                    </Row>
+                    <Text className="text-[11px] font-mono text-muted shrink-0">{lighting_name(s.lighting_idx)}</Text>
+                </Row>
+            </Row>
+
+            {s.center_tab == 0 && (
+                <Col className="flex-1 w-full bg-[#09090BFF] items-center justify-center relative p-6 gap-4 overflow-hidden">
+                    <Col className="w-[460px] max-w-full rounded-xl bg-surface border border-strong p-5 gap-2.5 items-center">
+                        <Row className="gap-2 items-center">
+                            <Row className={if s.empty_canvas { "w-2 h-2 rounded-full bg-muted" } else { "w-2 h-2 rounded-full bg-success" }} />
+                            <Text className="text-[11px] font-mono text-accent">
+                                {if s.empty_canvas { "Empty Canvas · Low-Memory Idle" } else { mode_renderer_label(s.active_mode) }}
+                            </Text>
+                        </Row>
+                        <Text className="text-[22px] font-semibold text-primary">
+                            {if s.empty_canvas { s.active_project } else { s.sign_text }}
+                        </Text>
+                        <Text className="text-xs text-secondary">
+                            {if s.empty_canvas { "Ask Copilot or pick a Preset / Vault scene to start." } else { `${mode_name(s.active_mode)} · ${lighting_name(s.lighting_idx)}` }}
+                        </Text>
+                        {!s.empty_canvas && (
+                            <Row className="gap-2 pt-2">
+                                <Row className={cn("h-7 px-2.5 gap-1.5 rounded-md border items-center cursor-pointer", s.viewport_tool == 0 ? "bg-elevated border-strong" : "bg-base border-subtle")} onClick={() => act_set_tool(0)}>
+                                    <Icon iconId={icon_move()} size={13.0} className="text-primary" />
+                                    <Text className="text-xs text-primary">Orbit</Text>
+                                </Row>
+                                <Row className={cn("h-7 px-2.5 gap-1.5 rounded-md border items-center cursor-pointer", s.viewport_tool == 1 ? "bg-elevated border-accent" : "bg-base border-subtle")} onClick={() => act_set_tool(1)}>
+                                    <Icon iconId={icon_pin_plus()} size={13.0} className="text-secondary" />
+                                    <Text className="text-xs text-secondary">Annotate</Text>
+                                </Row>
+                                <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-base border border-subtle items-center cursor-pointer" onClick={act_toggle_wireframe}>
+                                    <Icon iconId={icon_focus()} size={13.0} className="text-secondary" />
+                                    <Text className="text-xs text-secondary">Inspect</Text>
+                                </Row>
+                                <Row className="h-7 px-2.5 gap-1.5 rounded-md bg-base border border-subtle items-center cursor-pointer" onClick={act_cycle_lighting}>
+                                    <Icon iconId={icon_sun()} size={13.0} className="text-secondary" />
+                                    <Text className="text-xs text-secondary">Lighting</Text>
+                                </Row>
+                            </Row>
+                        )}
+                    </Col>
+                </Col>
+            )}
+
+            {s.center_tab == 1 && (
+                <Col className="flex-1 w-full bg-base p-5 gap-3 overflow-hidden">
+                    <Row className="w-full pb-3 border-b border-subtle items-center">
+                        <Text className="text-xs font-mono font-medium text-primary">{`${active_file_name(s)} (${mode_renderer_label(s.active_mode)})`}</Text>
+                        <Spacer />
+                        <Row
+                            className="h-7 px-2.5 gap-1.5 rounded-md bg-elevated hover:bg-hover border border-strong items-center cursor-pointer"
+                            onClick={() => { const _ok = clipboard_write(src); const st = studio_get(); st.toast_msg = "Source code copied"; studio_save(st) }}
+                        >
+                            <Icon iconId={icon_copy()} size={13.0} className="text-secondary" />
+                            <Text className="text-[11px] text-primary">Copy Source</Text>
+                        </Row>
+                    </Row>
+                    <Scroll
+                        scrollY={s.code_scroll_y}
+                        onScroll={(dy: f64) => { const st = studio_get(); st.code_scroll_y = studio_clamp_scroll(st.code_scroll_y, dy); studio_save(st) }}
+                        className="flex-1 rounded-lg bg-surface border border-subtle p-4"
+                    >
+                        <CodeBlock className="w-full text-xs" text={src} />
+                    </Scroll>
+                </Col>
+            )}
+
+            {s.center_tab == 2 && (
+                <Col className="flex-1 w-full bg-base p-5 gap-3 overflow-hidden">
+                    <Row className="w-full pb-2.5 border-b border-subtle items-center">
+                        <Text className="text-xs font-mono text-muted">ACP & Studio Telemetry Stream</Text>
+                        <Spacer />
+                        <Row className="gap-1.5 items-center">
+                            <Row className="w-1.5 h-1.5 rounded-full bg-success" />
+                            <Text className="text-[11px] font-mono text-success">Live</Text>
+                        </Row>
+                    </Row>
+                    <Scroll
+                        scrollY={s.logs_scroll_y}
+                        onScroll={(dy: f64) => { const st = studio_get(); st.logs_scroll_y = studio_clamp_scroll(st.logs_scroll_y, dy); studio_save(st) }}
+                        className="flex-1 gap-1.5"
+                    >
+                        {mapRange(s.logs.len(), (i: i64) => (
+                            <Row className="w-full px-3 py-2 rounded-md bg-surface border border-subtle">
+                                <Text className="text-[11px] font-mono text-secondary">{s.logs.get(s.logs.len() - 1 - i)}</Text>
+                            </Row>
+                        ))}
+                    </Scroll>
+                </Col>
+            )}
+        </Col>
+    )
+}

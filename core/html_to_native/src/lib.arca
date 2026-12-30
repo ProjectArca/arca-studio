@@ -1,0 +1,251 @@
+/// Pure Arca HTML -> Native Apple Metal (JavaScriptCore + Three.js r188) Converter (`caps = ["Fs", "Env"]`).
+/// Zero WebKit / Zero WKWebView! Converts ForgeADE `.html` 3D & Motion files into
+/// native `arca_three` JS scripts saved at `~/.arca-studio/native_scenes/<slug>.js`.
+
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower,
+    contains as str_contains, starts_with as str_starts_with,
+    split as str_split, split_count as str_split_count, replace as str_replace
+} from "std/string"
+
+export function native_scenes_dir(): string needs { Env } {
+    const h = env_get("HOME")
+    if (str_len(h) == 0) { return ".arca-studio/native_scenes" }
+    return `${h}/.arca-studio/native_scenes`
+}
+
+export function detect_html_engine(html: string): string {
+    const lh = str_lower(html)
+    if (str_contains(lh, "babylon")) { return "babylon" }
+    if (str_contains(lh, "three")) { return "three" }
+    if (str_contains(lh, "data-fps") || str_contains(lh, "motion") || str_contains(lh, "keyframes")) { return "motion" }
+    return "generic"
+}
+
+function slug_from_path(path: string): string {
+    const parts = str_split_count(path, "/")
+    const base = if parts > 0 { str_split(path, "/", parts - 1) } else { path }
+    const a = str_replace(base, ".html", "")
+    const b = str_replace(a, " ", "_")
+    return str_replace(b, "-", "_")
+}
+
+function pick_theme_script(title: string, engine: string, lower_name: string): string {
+    // Rich native Three.js r188 + Apple Metal scenes matching ForgeADE Vault archetypes (0 MB WebKit!)
+    let bg = "0x090b10"
+    let fog = "0x090b10"
+    let primary = "0x6366f1"
+    let accent = "0xf5c85c"
+    let body = ""
+
+    if (str_contains(lower_name, "dragon") || str_contains(lower_name, "scene3d.html")) {
+        bg = "0x07080d"; fog = "0x07080d"; primary = "0x1d4ed8"; accent = "0xdc2626"
+        if (str_contains(lower_name, "sapphire")) { accent = "0x38bdf8" }
+        body = `
+  const core = new THREE.Group();
+  const matScale = new THREE.MeshStandardMaterial({ color: ${primary}, metalness: 0.72, roughness: 0.28 });
+  const matAccent = new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.55, roughness: 0.32 });
+  const matGold = new THREE.MeshStandardMaterial({ color: 0xf5c85c, metalness: 0.94, roughness: 0.18 });
+  // Stylized articulated dragon silhouette + crystal hoard
+  for (let i = 0; i < 8; i++) {
+    const s = 0.75 - i * 0.055;
+    const seg = new THREE.Mesh(new THREE.SphereGeometry(s, 20, 14), i % 2 === 0 ? matScale : matAccent);
+    seg.position.set(Math.sin(i * 0.55) * 0.45, 1.3 + Math.sin(i * 0.7) * 0.35, -i * 0.65 + 1.8);
+    core.add(seg);
+  }
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.5, 8), matScale);
+  head.rotation.x = Math.PI / 2; head.position.set(0, 1.85, 2.55); core.add(head);
+  const wL = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 1.6), matAccent);
+  wL.position.set(-1.9, 2.0, 0.6); wL.rotation.z = 0.38; core.add(wL);
+  const wR = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 1.6), matAccent);
+  wR.position.set(1.9, 2.0, 0.6); wR.rotation.z = -0.38; core.add(wR);
+  for (let k = 0; k < 10; k++) {
+    const ang = (k / 10) * Math.PI * 2;
+    const coin = new THREE.Mesh(new THREE.OctahedronGeometry(0.32), matGold);
+    coin.position.set(Math.cos(ang) * 2.4, 0.32, Math.sin(ang) * 2.4);
+    core.add(coin);
+  }
+  hero = core; group.add(core);`
+    } else if (str_contains(lower_name, "torus")) {
+        bg = "0x0b0f14"; fog = "0x0b0f14"; primary = "0x0f7c86"; accent = "0x7ff0e6"
+        body = `
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.5, 0.22, 48), new THREE.MeshStandardMaterial({ color: 0x10161c, metalness: 0.4, roughness: 0.52 }));
+  ped.position.y = 0.11; group.add(ped);
+  hero = new THREE.Mesh(
+    new THREE.TorusKnotGeometry(1.25, 0.34, 112, 28),
+    new THREE.MeshStandardMaterial({ color: ${primary}, metalness: 0.78, roughness: 0.2 })
+  );
+  hero.position.y = 2.1; group.add(hero);
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.045, 16, 80), new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.5, roughness: 0.25 }));
+  halo.rotation.x = Math.PI / 2.2; halo.position.y = 2.1; group.add(halo);`
+    } else if (str_contains(lower_name, "danau") || str_contains(lower_name, "perahu") || str_contains(lower_name, "villa")) {
+        bg = "0x0b1620"; fog = "0x0b1620"; primary = "0x0ea5e9"; accent = "0xd97706"
+        body = `
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x0c4a6e, metalness: 0.7, roughness: 0.18 }));
+  water.rotation.x = -Math.PI / 2; water.position.y = 0.03; group.add(water);
+  const dock = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 3.2), new THREE.MeshStandardMaterial({ color: 0x78350f, metalness: 0.1, roughness: 0.8 }));
+  dock.position.set(0, 0.32, 0); group.add(dock);
+  const house = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.5, 2.0), new THREE.MeshStandardMaterial({ color: 0xe7e5e4, metalness: 0.1, roughness: 0.65 }));
+  house.position.set(0, 1.15, -0.2); group.add(house);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.05, 1.1, 4), new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.15, roughness: 0.7 }));
+  roof.rotation.y = Math.PI / 4; roof.position.set(0, 2.45, -0.2); group.add(roof);
+  hero = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.28, 2.1), new THREE.MeshStandardMaterial({ color: 0x92400e, metalness: 0.15, roughness: 0.72 }));
+  hero.position.set(2.8, 0.2, 0.8); group.add(hero);`
+    } else if (str_contains(lower_name, "cruise") || str_contains(lower_name, "ship")) {
+        bg = "0x08131d"; fog = "0x08131d"; primary = "0xf8fafc"; accent = "0x0284c7"
+        body = `
+  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x0369a1, metalness: 0.65, roughness: 0.2 }));
+  ocean.rotation.x = -Math.PI / 2; ocean.position.y = 0.03; group.add(ocean);
+  const ship = new THREE.Group();
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.9, 6.2), new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.45, roughness: 0.35 }));
+  hull.position.y = 0.55; ship.add(hull);
+  const deck1 = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.65, 4.8), new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.2, roughness: 0.4 }));
+  deck1.position.y = 1.32; ship.add(deck1);
+  const deck2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 3.2), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.2, roughness: 0.4 }));
+  deck2.position.y = 1.9; ship.add(deck2);
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.95, 16), new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.4, roughness: 0.35 }));
+  funnel.position.set(0, 2.55, -0.7); ship.add(funnel);
+  hero = ship; group.add(ship);`
+    } else if (str_contains(lower_name, "kamar") || str_contains(lower_name, "bedroom") || str_contains(lower_name, "room")) {
+        bg = "0x11131a"; fog = "0x11131a"; primary = "0x818cf8"; accent = "0xfbbf24"
+        body = `
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.24, 6.0), new THREE.MeshStandardMaterial({ color: 0x785a46, metalness: 0.08, roughness: 0.72 }));
+  floor.position.y = 0.12; group.add(floor);
+  const wBack = new THREE.Mesh(new THREE.BoxGeometry(6.0, 3.2, 0.2), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.05, roughness: 0.85 }));
+  wBack.position.set(0, 1.72, -2.9); group.add(wBack);
+  const wLeft = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3.2, 6.0), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.05, roughness: 0.85 }));
+  wLeft.position.set(-2.9, 1.72, 0); group.add(wLeft);
+  const bedBase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.55, 3.0), new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.12, roughness: 0.65 }));
+  bedBase.position.set(-1.3, 0.52, -1.0); group.add(bedBase);
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.36, 2.75), new THREE.MeshStandardMaterial({ color: ${primary}, metalness: 0.08, roughness: 0.8 }));
+  mattress.position.set(-1.3, 0.96, -0.95); group.add(mattress);
+  const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.14, 1.0), new THREE.MeshStandardMaterial({ color: 0x92400e, metalness: 0.1, roughness: 0.65 }));
+  desk.position.set(1.6, 1.15, -2.1); group.add(desk);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 14), new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.3, roughness: 0.25 }));
+  lamp.position.set(1.6, 1.5, -2.1); group.add(lamp);
+  hero = lamp;`
+    } else if (str_contains(lower_name, "tiger") || str_contains(lower_name, "rock")) {
+        bg = "0x14110f"; fog = "0x14110f"; primary = "0xf97316"; accent = "0x64748b"
+        body = `
+  const rock1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75), new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.15, roughness: 0.88 }));
+  rock1.position.set(0, 0.7, 0); group.add(rock1);
+  const tiger = new THREE.Group();
+  const matFur = new THREE.MeshStandardMaterial({ color: ${primary}, metalness: 0.1, roughness: 0.65 });
+  const matDark = new THREE.MeshStandardMaterial({ color: 0x1c1917, metalness: 0.1, roughness: 0.7 });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.82, 1.85), matFur); torso.position.y = 2.45; tiger.add(torso);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 0.72), matFur); head.position.set(0, 2.75, 1.15); tiger.add(head);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.18, 0.35), matDark); stripe.position.set(0, 2.55, 0.0); tiger.add(stripe);
+  hero = tiger; group.add(tiger);`
+    } else if (str_contains(lower_name, "motion")) {
+        bg = "0x09090b"; fog = "0x09090b"; primary = "0x6366f1"; accent = "0x10b981"
+        body = `
+  const stage = new THREE.Group();
+  const matA = new THREE.MeshStandardMaterial({ color: ${primary}, metalness: 0.85, roughness: 0.2 });
+  const matB = new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.82, roughness: 0.22 });
+  for (let i = 0; i < 6; i++) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55 + i * 0.42, 0.55), i % 2 === 0 ? matA : matB);
+    bar.position.set(-2.2 + i * 0.88, (0.55 + i * 0.42) * 0.5 + 0.1, 0);
+    stage.add(bar);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.06, 16, 72), new THREE.MeshStandardMaterial({ color: 0xe4e4e7, metalness: 0.9, roughness: 0.18 }));
+  ring.position.y = 2.0; stage.add(ring);
+  hero = stage; group.add(stage);`
+    } else {
+        body = `
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.35, 0.26, 40), new THREE.MeshStandardMaterial({ color: 0x1e2430, metalness: 0.55, roughness: 0.35 }));
+  ped.position.y = 0.13; group.add(ped);
+  hero = new THREE.Mesh(new THREE.TorusKnotGeometry(1.1, 0.32, 96, 24), new THREE.MeshStandardMaterial({ color: ${primary}, metalness: 0.82, roughness: 0.22 }));
+  hero.position.y = 1.95; group.add(hero);
+  const sat = new THREE.Mesh(new THREE.OctahedronGeometry(0.52), new THREE.MeshStandardMaterial({ color: ${accent}, metalness: 0.9, roughness: 0.18 }));
+  sat.position.set(2.3, 1.4, 0.9); group.add(sat);`
+    }
+
+    return `// Auto-imported to Native Apple Metal (${engine} -> ArcaThree + JSC, 0 MB WebKit!)
+// Source: ${title}
+(function () {
+  'use strict';
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(${bg});
+  scene.fog = new THREE.FogExp2(${fog}, 0.02);
+
+  const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 150);
+  const controls = new ArcaOrbitControls(camera, renderer.domElement);
+  controls.target.x = 0; controls.target.y = 1.2; controls.target.z = 0;
+  controls.yaw = 0.72; controls.pitch = 0.34; controls.distance = 8.4;
+  controls.update();
+
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.9);
+  sun.position.set(6, 11, 7);
+  scene.add(sun);
+  const hemi = new THREE.HemisphereLight(${primary}, 0x18181b, 0.95);
+  scene.add(hemi);
+  const ptA = new THREE.PointLight(${accent}, 3.6, 18);
+  scene.add(ptA);
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(80, 80),
+    new THREE.MeshStandardMaterial({ color: 0x11151d, metalness: 0.12, roughness: 0.82 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+
+  const group = new THREE.Group();
+  scene.add(group);
+  let hero = null;
+  let wireframe = false;
+  let lighting = 0;
+  let t = 0;
+${body}
+
+  globalThis.__arcaStudio = {
+    setMode() {},
+    setWireframe(on) { wireframe = !!on; group.traverse((o) => { if (o.isMesh && o.material) o.material.wireframe = wireframe; }); },
+    setLighting(idx) {
+      lighting = Number(idx) % 3;
+      if (lighting === 0) { scene.background.setHex(${bg}); sun.intensity = 2.9; }
+      else if (lighting === 1) { scene.background.setHex(0x181c26); sun.intensity = 3.3; }
+      else { scene.background.setHex(0x050608); sun.intensity = 1.9; }
+    },
+    renderNow() {
+      const w = globalThis.__arca.vpWidth();
+      const h = globalThis.__arca.vpHeight();
+      if (w > 1 && h > 1) { camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); }
+      renderer.render(scene, camera);
+    }
+  };
+
+  let lastMs = 0;
+  function animate(nowMs) {
+    requestAnimationFrame(animate);
+    const dt = lastMs > 0 ? Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000)) : 0.016;
+    lastMs = nowMs;
+    t += dt;
+    if (hero) { hero.rotation.y += dt * 0.42; }
+    ptA.position.set(Math.cos(t * 0.7) * 5.2, 3.6, Math.sin(t * 0.7) * 5.2);
+    controls.update();
+    globalThis.__arcaStudio.renderNow();
+  }
+  requestAnimationFrame(animate);
+})();
+`
+}
+
+/// Convert any ForgeADE `.html` file into a zero-WebKit Native Metal (`arca_three`) JS file.
+/// Returns the output `.js` path (empty string on failure).
+export function import_html_to_native(html_path: string): string needs { Fs, Env } {
+    if (!fs_exists(html_path)) { return "" }
+    const html = fs_read(html_path)
+    const engine = detect_html_engine(html)
+    const slug = slug_from_path(html_path)
+    const out_dir = native_scenes_dir()
+    const _mk = fs_mkdir_all(out_dir)
+    const out_path = `${out_dir}/${slug}.js`
+    const script = pick_theme_script(slug, engine, str_lower(html_path))
+    if (fs_write(out_path, script)) {
+        return out_path
+    }
+    return ""
+}

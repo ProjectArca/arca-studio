@@ -1,0 +1,100 @@
+/// Arca Studio Vault Persistence & Starter Project Seeder (`caps = ["Fs", "Env"]`).
+
+import { StringVec } from "std/collections"
+import { get as env_get } from "std/env"
+import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import { len as str_len, eq as str_eq, trim as str_trim, split as str_split, split_count as str_split_count, parse_i64 } from "std/string"
+import { mode_short, starter_source_for_mode } from "@/core/scene_doc"
+
+export function studio_home_dir(): string needs { Env } {
+    const home = env_get("HOME")
+    if (str_len(home) == 0) { return ".arca-studio" }
+    return `${home}/.arca-studio`
+}
+
+export function default_projects_dir(): string needs { Env } {
+    const home = env_get("HOME")
+    if (str_len(home) == 0) { return "./ArcaStudioProjects" }
+    return `${home}/ArcaStudioProjects`
+}
+
+export function vault_index_path(): string needs { Env } {
+    return `${studio_home_dir()}/vault.tsv`
+}
+
+export function vault_seed_defaults(
+    names: StringVec,
+    modes: StringVec,
+    labels: StringVec
+) {
+    names.clear(); modes.clear(); labels.clear()
+    names.push("Kamar_Tidur_Isometrik.js");  modes.push("1"); labels.push("ThreeJS 3D")
+    names.push("Pulau_Melayang.js");         modes.push("1"); labels.push("ThreeJS 3D")
+    names.push("Tiger_Rocky_Outcrop.js");    modes.push("3"); labels.push("3D Asset")
+    names.push("Kinetic_Monolith.js");       modes.push("2"); labels.push("Motion 3D")
+    names.push("Torus_Knot.js");             modes.push("1"); labels.push("ThreeJS 3D")
+    names.push("Danau_Rumah_Perahu.js");     modes.push("5"); labels.push("Game Env")
+    names.push("Luxury_Cruise_Ship.js");     modes.push("5"); labels.push("Game Env")
+}
+
+export function vault_load(
+    names: StringVec,
+    modes: StringVec,
+    labels: StringVec
+): i64 needs { Fs, Env } {
+    const p = vault_index_path()
+    if (!fs_exists(p)) {
+        vault_seed_defaults(names, modes, labels)
+        vault_save(names, modes, labels)
+        return names.len()
+    }
+    const raw = fs_read(p)
+    names.clear(); modes.clear(); labels.clear()
+    const lines = str_split_count(raw, "\n")
+    let i: i64 = 0
+    while (i < lines) {
+        const line = str_trim(str_split(raw, "\n", i))
+        if (str_len(line) > 0 && str_split_count(line, "\t") >= 3) {
+            names.push(str_trim(str_split(line, "\t", 0)))
+            modes.push(str_trim(str_split(line, "\t", 1)))
+            labels.push(str_trim(str_split(line, "\t", 2)))
+        }
+        i = i + 1
+    }
+    if (names.len() == 0) {
+        vault_seed_defaults(names, modes, labels)
+    }
+    return names.len()
+}
+
+export function vault_save(
+    names: StringVec,
+    modes: StringVec,
+    labels: StringVec
+): bool needs { Fs, Env } {
+    const _mk = fs_mkdir_all(studio_home_dir())
+    let out = ""
+    let i: i64 = 0
+    while (i < names.len()) {
+        const m = if i < modes.len() { modes.get(i) } else { "5" }
+        const l = if i < labels.len() { labels.get(i) } else { mode_short(parse_i64(m)) }
+        out = out + `${names.get(i)}\t${m}\t${l}\n`
+        i = i + 1
+    }
+    return fs_write(vault_index_path(), out)
+}
+
+export function ensure_project_file(
+    proj_dir: string,
+    file_name: string,
+    mode: i64,
+    sign_text: string
+): string needs { Fs } {
+    const _mk = fs_mkdir_all(proj_dir)
+    const _mk2 = fs_mkdir_all(`${proj_dir}/.arcastudio`)
+    const full = `${proj_dir}/${file_name}`
+    if (!fs_exists(full)) {
+        const _ok = fs_write(full, starter_source_for_mode(mode, file_name, sign_text, false, false))
+    }
+    return full
+}

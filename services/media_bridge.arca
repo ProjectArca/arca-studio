@@ -1,0 +1,62 @@
+/// Arca Studio Media & Precision 3D Bridge (`caps = ["Fs", "Process", "Stdio"]`).
+/// Connects directly to:
+///   1. ArcaMotion Engine (`arcamotion render` / `snapshot` / `sfx gen`) for 1080p60 MP4 & WAV SFX
+///   2. `pkg/arca3d` pure-Arca `f64` CSG/SDF solid generator & `.GLB`/`.STL`/`.OBJ` exporter
+
+import { exists as fs_exists, mkdir_all as fs_mkdir_all } from "std/fs"
+import { proc_stream_open, exec_capture } from "native"
+import {
+    mesh_precision_housing, mesh_beveled_box, mesh_torus,
+    export_mesh_glb, export_mesh_stl_binary, export_mesh_obj_bytes
+} from "arca3d"
+import { viewport_write_bytes } from "arca3d_native"
+
+export function arcamotion_bin_path(): string {
+    return "/Users/hy4-mac-002/hasdev/personal/arcamotion/build/arcamotion"
+}
+
+export function arcamotion_available(): bool needs { Fs } {
+    return fs_exists(arcamotion_bin_path())
+}
+
+/// Start a streaming 1080p 60FPS MP4 render via ArcaMotion (returns `proc_stream` handle).
+export function start_motion_render_mp4(html_path: string, out_mp4: string, cwd: string): i64 needs { Process, Fs } {
+    const _mk = fs_mkdir_all(cwd)
+    const bin = arcamotion_bin_path()
+    const cmd = `"${bin}" render "${html_path}" -o "${out_mp4}" -f 60 --resolution 1920x1080 --hw`
+    return proc_stream_open(cwd, cmd)
+}
+
+/// Capture a deterministic PNG still frame at `time_sec` via ArcaMotion.
+export function render_motion_snapshot(html_path: string, time_sec: f64, out_png: string): string needs { Process } {
+    const bin = arcamotion_bin_path()
+    return exec_capture(`"${bin}" snapshot "${html_path}" --at ${time_sec} -o "${out_png}"`)
+}
+
+/// Synthesize a procedural 48kHz stereo WAV SFX preset via ArcaMotion.
+export function generate_motion_sfx(preset: string, duration_sec: f64, out_wav: string): string needs { Process } {
+    const bin = arcamotion_bin_path()
+    return exec_capture(`"${bin}" sfx gen "${preset}" -d ${duration_sec} -o "${out_wav}"`)
+}
+
+/// Export a real precision `f64` CSG/SDF solid directly via `pkg/arca3d` (`0`=OBJ, `1`=STL, `2`=GLB).
+export function export_arca3d_solid(kind: i64, fmt: i64, out_path: string): i64 needs { Fs, Stdio } {
+    const mesh = if kind == 1 {
+        mesh_beveled_box(1, 1.5, 1.0, 1.2, 0.16, 4)
+    } else if kind == 2 {
+        mesh_torus(2, 1.2, 0.34, 40, 20)
+    } else {
+        mesh_precision_housing(3, 28)
+    }
+    const bytes = if fmt == 0 {
+        export_mesh_obj_bytes(mesh)
+    } else if fmt == 1 {
+        export_mesh_stl_binary(mesh)
+    } else {
+        export_mesh_glb(mesh, 0.82, 0.86, 0.92, 0.92, 0.22)
+    }
+    if (viewport_write_bytes(out_path, bytes)) {
+        return bytes.len
+    }
+    return 0
+}

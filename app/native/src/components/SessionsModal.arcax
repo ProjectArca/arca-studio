@@ -1,0 +1,112 @@
+/// Project Session History Modal — 1 Project -> N Sessions with real persisted transcripts.
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Scroll, Spacer, Modal, cn } from "ui"
+import { icon_x, icon_clock, icon_plus, icon_trash, icon_check_circle } from "@/app/native/pkg/icons"
+import { mode_short } from "@/core/scene_doc"
+import { session_format_age } from "@/core/sessions"
+import {
+    studio_get, studio_save, studio_clamp_scroll,
+    act_new_session, act_open_session, act_delete_session
+} from "../store/studio_state.arca"
+import { eq as str_eq, parse_i64 } from "std/string"
+import { now_ms } from "std/time"
+
+export function SessionsModal(): Element {
+    const s = studio_get()
+    if (!s.sessions_modal_open) {
+        return <Row className="w-0 h-0 overflow-hidden" />
+    }
+    const tnow = now_ms()
+
+    return (
+        <Modal
+            open={true}
+            onBackdropClick={() => { const st = studio_get(); st.sessions_modal_open = false; studio_save(st) }}
+        >
+            <Col className="w-[540px] h-[460px] rounded-xl bg-surface border border-strong overflow-hidden">
+                {/* Header */}
+                <Row className="w-full h-[46px] px-4 gap-2 bg-base border-b border-subtle items-center shrink-0">
+                    <Icon iconId={icon_clock()} size={14.5} className="text-accent" />
+                    <Text className="text-[13px] font-semibold text-primary">Session History</Text>
+                    <Spacer />
+                    <Row
+                        className="h-7 px-2.5 gap-1.5 rounded-md bg-[#E4E4E7FF] hover:bg-white items-center cursor-pointer"
+                        onClick={act_new_session}
+                    >
+                        <Icon iconId={icon_plus()} size={12.5} className="text-[#09090BFF]" />
+                        <Text className="text-[11px] font-semibold text-[#09090BFF]">New Session</Text>
+                    </Row>
+                    <Row
+                        className="w-7 h-7 rounded-md hover:bg-hover items-center justify-center cursor-pointer"
+                        onClick={() => { const st = studio_get(); st.sessions_modal_open = false; studio_save(st) }}
+                    >
+                        <Icon iconId={icon_x()} size={14.0} className="text-muted" />
+                    </Row>
+                </Row>
+
+                {/* Filter Toggle: This Project | All Projects */}
+                <Row className="w-full px-4 py-2.5 gap-2 border-b border-subtle items-center shrink-0">
+                    <Row
+                        className={cn("h-6 px-2.5 rounded-md border items-center cursor-pointer",
+                            s.sess_filter_project_only ? "bg-elevated border-accent" : "bg-base border-subtle hover:bg-hover")}
+                        onClick={() => { const st = studio_get(); st.sess_filter_project_only = true; st.sessions_scroll_y = 0.0; studio_save(st) }}
+                    >
+                        <Text className={cn("text-[10.5px] font-medium", s.sess_filter_project_only ? "text-primary" : "text-muted")}>
+                            {`Project: ${s.active_project}`}
+                        </Text>
+                    </Row>
+                    <Row
+                        className={cn("h-6 px-2.5 rounded-md border items-center cursor-pointer",
+                            !s.sess_filter_project_only ? "bg-elevated border-accent" : "bg-base border-subtle hover:bg-hover")}
+                        onClick={() => { const st = studio_get(); st.sess_filter_project_only = false; st.sessions_scroll_y = 0.0; studio_save(st) }}
+                    >
+                        <Text className={cn("text-[10.5px] font-medium", !s.sess_filter_project_only ? "text-primary" : "text-muted")}>
+                            {`All Sessions (${s.sess_ids.len()})`}
+                        </Text>
+                    </Row>
+                </Row>
+
+                {/* Scrollable Sessions List (newest first) */}
+                <Scroll
+                    scrollY={s.sessions_scroll_y}
+                    onScroll={(dy: f64) => { const st = studio_get(); st.sessions_scroll_y = studio_clamp_scroll(st.sessions_scroll_y, dy); studio_save(st) }}
+                    className="flex-1 p-3 gap-1.5"
+                >
+                    {mapRange(s.sess_ids.len(), (rev: i64) => {
+                        const i = s.sess_ids.len() - 1 - rev
+                        const sid = s.sess_ids.get(i)
+                        const prj = s.sess_projects.get(i)
+                        if (s.sess_filter_project_only && !str_eq(prj, s.active_project)) {
+                            return <Row className="h-0 overflow-hidden" />
+                        }
+                        const is_cur = str_eq(sid, s.active_session_id)
+                        const m = parse_i64(s.sess_modes.get(i))
+                        const upd = parse_i64(s.sess_updated.get(i))
+                        return (
+                            <Row
+                                className={cn(
+                                    "w-full p-2.5 gap-2.5 rounded-lg border items-center cursor-pointer",
+                                    is_cur ? "bg-elevated border-accent" : "bg-base hover:bg-hover border-subtle"
+                                )}
+                                onClick={() => act_open_session(i)}
+                            >
+                                <Icon iconId={if is_cur { icon_check_circle() } else { icon_clock() }} size={13.5} className={is_cur ? "text-accent" : "text-muted"} />
+                                <Col className="flex-1 gap-0.5 overflow-hidden">
+                                    <Text className="text-xs font-medium text-primary">{s.sess_titles.get(i)}</Text>
+                                    <Text className="text-[10px] font-mono text-muted">{`${prj} · ${mode_short(m)} · ${s.sess_counts.get(i)} msgs · ${session_format_age(upd, tnow)}`}</Text>
+                                </Col>
+                                <Row
+                                    className="w-7 h-7 rounded hover:bg-surface items-center justify-center cursor-pointer shrink-0"
+                                    onClick={() => act_delete_session(i)}
+                                >
+                                    <Icon iconId={icon_trash()} size={12.5} className="text-muted" />
+                                </Row>
+                            </Row>
+                        )
+                    })}
+                </Scroll>
+            </Col>
+        </Modal>
+    )
+}

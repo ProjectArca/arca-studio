@@ -1,0 +1,341 @@
+/// Real Multi-Harness ACP Adapter + RakitKode Internal HTTP SSE Engine (`caps = []`).
+/// Exact port of `forge-ade-arca/core/acp` + `core/rakitkode` SSE/NDJSON parsers:
+///   0 = Internal (OpenAI/Ollama HTTP SSE via `~/.forge-ade/providers_config.json`)
+///   1 = Google Antigravity (AGY)
+///   2 = Grok Build
+///   3 = OpenCode
+///   4 = Command Code
+///   5 = Maki
+///   6 = Claude Code
+///   7 = Codex CLI
+
+import { StringVec } from "std/collections"
+import { get as json_get, is_array as json_is_array, array_len as json_array_len, array_get as json_array_get, quote as json_quote } from "std/json"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, contains as str_contains,
+    starts_with as str_starts_with, ends_with as str_ends_with,
+    left as str_left, slice as str_slice, sub as str_sub, replace as str_replace
+} from "std/string"
+
+export function acp_harness_count(): i64 { return 8 }
+
+export function acp_harness_name(h: i64): string {
+    if (h == 0) { return "Arca / ForgeADE Internal" }
+    if (h == 1) { return "Google Antigravity (AGY)" }
+    if (h == 2) { return "Grok Build" }
+    if (h == 3) { return "OpenCode" }
+    if (h == 4) { return "Command Code" }
+    if (h == 5) { return "Maki" }
+    if (h == 6) { return "Claude Code" }
+    return "Codex CLI"
+}
+
+export function acp_harness_short(h: i64): string {
+    if (h == 0) { return "Internal" }
+    if (h == 1) { return "AGY" }
+    if (h == 2) { return "Grok" }
+    if (h == 3) { return "OpenCode" }
+    if (h == 4) { return "Command" }
+    if (h == 5) { return "Maki" }
+    if (h == 6) { return "Claude" }
+    return "Codex"
+}
+
+export function acp_harness_bin(h: i64): string {
+    if (h == 1) { return "agy" }
+    if (h == 2) { return "grok" }
+    if (h == 3) { return "opencode" }
+    if (h == 4) { return "cmd" }
+    if (h == 5) { return "maki" }
+    if (h == 6) { return "claude" }
+    if (h == 7) { return "codex" }
+    return ""
+}
+
+export function effort_label(idx: i64): string {
+    if (idx == 0) { return "Low" }
+    if (idx == 1) { return "Med" }
+    if (idx == 2) { return "High" }
+    return "XHigh"
+}
+
+export function effort_arg(idx: i64): string {
+    if (idx == 0) { return "low" }
+    if (idx == 1) { return "medium" }
+    if (idx == 2) { return "high" }
+    return "xhigh"
+}
+
+export function acp_model_count(h: i64): i64 {
+    if (h == 1) { return 8 }
+    if (h == 2) { return 4 }
+    if (h == 3) { return 5 }
+    if (h == 4) { return 3 }
+    if (h == 5) { return 2 }
+    if (h == 6) { return 4 }
+    if (h == 7) { return 3 }
+    return 0
+}
+
+export function acp_model_label(h: i64, idx: i64): string {
+    if (h == 1) {
+        if (idx == 0) { return "Gemini Helium (High)" }
+        if (idx == 1) { return "Gemini Helium (XHigh)" }
+        if (idx == 2) { return "Gemini Helium (Medium)" }
+        if (idx == 3) { return "Gemini Helium (Low)" }
+        if (idx == 4) { return "Gemini 4 Hydrogen (High)" }
+        if (idx == 5) { return "Gemini 4 Hydrogen (Medium)" }
+        if (idx == 6) { return "Claude Opus 5.5 (High)" }
+        return "Claude Sonnet 5.5 (High)"
+    }
+    if (h == 2) {
+        if (idx == 0) { return "grok-4" }
+        if (idx == 1) { return "grok-4-fast" }
+        if (idx == 2) { return "grok-3-mini" }
+        return "grok-code-fast-1"
+    }
+    if (h == 3) {
+        if (idx == 0) { return "Kenari/glm-5-3-flash" }
+        if (idx == 1) { return "Kenari/deepseek-v4-1-flash" }
+        if (idx == 2) { return "inadigital/inadigital-flash" }
+        if (idx == 3) { return "inadigital/inadigital-pro" }
+        return "opencode/claude-sonnet-5-5"
+    }
+    if (h == 4) {
+        if (idx == 0) { return "default" }
+        if (idx == 1) { return "claude-sonnet-4-5" }
+        return "gpt-5-codex"
+    }
+    if (h == 5) {
+        if (idx == 0) { return "default" }
+        return "fast"
+    }
+    if (h == 6) {
+        if (idx == 0) { return "sonnet" }
+        if (idx == 1) { return "opus" }
+        if (idx == 2) { return "haiku" }
+        return "claude-opus-5-5"
+    }
+    if (idx == 0) { return "o3" }
+    if (idx == 1) { return "gpt-5-codex" }
+    return "gpt-5"
+}
+
+export function acp_model_id(h: i64, idx: i64): string {
+    if (h == 1) {
+        if (idx == 0) { return "gemini-helium-high" }
+        if (idx == 1) { return "gemini-helium-xhigh" }
+        if (idx == 2) { return "gemini-helium-medium" }
+        if (idx == 3) { return "gemini-helium-low" }
+        if (idx == 4) { return "gemini-4-hydrogen-high" }
+        if (idx == 5) { return "gemini-4-hydrogen-medium" }
+        if (idx == 6) { return "claude-opus-5-5-high" }
+        return "claude-sonnet-5-5-high"
+    }
+    return acp_model_label(h, idx)
+}
+
+function sq(s: string): string {
+    return "'" + str_replace(s, "'", "'\\''") + "'"
+}
+
+function is_valid(s: string): bool {
+    return str_len(s) > 0 && !str_eq(s, "null")
+}
+
+export function build_studio_prompt(
+    user_prompt: string,
+    file_name: string,
+    mode_label: string,
+    timecode: string,
+    sign_text: string,
+    lighting: string,
+    wireframe: bool,
+    particles: bool
+): string {
+    return `[Arca Studio Context | file=${file_name} | mode=${mode_label} | time=${timecode} | sign="${sign_text}" | light="${lighting}" | wireframe=${wireframe} | particles=${particles}]\n${user_prompt}`
+}
+
+export function build_acp_cli_cmd(h: i64, prompt: string, model_id: string, effort_idx: i64): string {
+    const qp = sq(prompt)
+    if (h == 1) {
+        let cmd = `agy --output-format stream-json --prompt ${qp}`
+        if (str_len(model_id) > 0) { cmd = cmd + ` --model ${sq(model_id)}` }
+        return cmd
+    }
+    if (h == 2) {
+        let cmd = `grok -p ${qp} --output-format streaming-json --always-approve --reasoning-effort ${effort_arg(effort_idx)}`
+        if (str_len(model_id) > 0) { cmd = cmd + ` -m ${sq(model_id)}` }
+        return cmd
+    }
+    if (h == 3) {
+        let cmd = `opencode run ${qp} --format json`
+        if (str_len(model_id) > 0) { cmd = cmd + ` --model ${sq(model_id)}` }
+        return cmd
+    }
+    if (h == 4) {
+        let cmd = `cmd -p ${qp} --output-format json --yolo`
+        if (str_len(model_id) > 0 && !str_eq(model_id, "default")) { cmd = cmd + ` -m ${sq(model_id)}` }
+        return cmd
+    }
+    if (h == 5) {
+        return `maki -p ${qp}`
+    }
+    if (h == 6) {
+        let cmd = `claude -p ${qp} --output-format stream-json --verbose --dangerously-skip-permissions`
+        if (str_len(model_id) > 0) { cmd = cmd + ` --model ${sq(model_id)}` }
+        return cmd
+    }
+    if (h == 7) {
+        let cmd = `codex exec ${qp} --json --full-auto`
+        if (str_len(model_id) > 0) { cmd = cmd + ` --model ${sq(model_id)}` }
+        return cmd
+    }
+    return ""
+}
+
+// --- Internal OpenAI / Ollama HTTP SSE helpers ---
+export function build_chat_endpoint(base_url: string): string {
+    let url = str_trim(base_url)
+    const n = str_len(url)
+    if (n > 1 && str_ends_with(url, "/")) { url = str_left(url, n - 1) }
+    if (str_ends_with(url, "/chat/completions") || str_ends_with(url, "/api/chat")) { return url }
+    if (str_contains(url, "11434") && !str_contains(url, "/v1")) {
+        if (str_ends_with(url, "/api")) { return `${url}/chat` }
+        return `${url}/api/chat`
+    }
+    return `${url}/chat/completions`
+}
+
+export function build_auth_header(api_key: string): string {
+    const k = str_trim(api_key)
+    if (!is_valid(k)) { return "" }
+    if (str_starts_with(k, "Bearer ")) { return k }
+    return `Bearer ${k}`
+}
+
+export function build_chat_payload(model: string, system_prompt: string, roles: StringVec, texts: StringVec): string {
+    let msgs = `[{"role":"system","content":${json_quote(system_prompt)}}`
+    const n = roles.len()
+    let start: i64 = if n > 16 { n - 16 } else { 0 }
+    let i: i64 = start
+    while (i < n) {
+        const r = roles.get(i)
+        const c = texts.get(i)
+        if (str_len(c) > 0 && (str_eq(r, "user") || str_eq(r, "assistant"))) {
+            msgs = msgs + `,{"role":${json_quote(r)},"content":${json_quote(c)}}`
+        }
+        i = i + 1
+    }
+    msgs = msgs + "]"
+    return `{"model":${json_quote(model)},"stream":true,"messages":${msgs}}`
+}
+
+/// Extract text delta from OpenAI SSE (`data: {...}`) or Ollama NDJSON.
+export function extract_sse_delta(line: string): string {
+    const t = str_trim(line)
+    if (str_len(t) == 0) { return "" }
+    let payload = t
+    if (str_starts_with(t, "data:")) {
+        payload = str_trim(str_slice(t, 5))
+        if (str_eq(payload, "[DONE]")) { return "" }
+    }
+    if (!str_starts_with(payload, "{")) { return "" }
+    const choices = json_get(payload, "choices")
+    if (json_is_array(choices) && json_array_len(choices) > 0) {
+        const c0 = json_array_get(choices, 0)
+        const d = json_get(c0, "delta")
+        if (is_valid(d)) {
+            const ct = json_get(d, "content")
+            if (is_valid(ct)) { return ct }
+        }
+    }
+    const msg = json_get(payload, "message")
+    if (is_valid(msg)) {
+        const ct2 = json_get(msg, "content")
+        if (is_valid(ct2)) { return ct2 }
+    }
+    return ""
+}
+
+/// Extract streaming text delta from ACP CLI output (AGY, Grok, OpenCode, Command, Maki, Claude, Codex).
+export function extract_acp_event_text(h: i64, line: string, already_streamed: bool): string {
+    const t = str_trim(line)
+    if (str_len(t) == 0) { return "" }
+    if (!str_starts_with(t, "{")) {
+        if (h == 3 || h == 4 || h == 5 || h == 7) { return `${line}\n` }
+        return ""
+    }
+    if (h == 1) {
+        const ev = str_trim(json_get(t, "event"))
+        if (str_eq(ev, "step_update")) {
+            const su = json_get(t, "step_update")
+            if (is_valid(su)) {
+                const td = json_get(su, "text_delta")
+                if (is_valid(td)) { return td }
+            }
+        } else if (str_eq(ev, "result") && !already_streamed) {
+            const res = json_get(t, "result")
+            if (is_valid(res)) {
+                const resp = json_get(res, "response")
+                if (is_valid(resp)) { return resp }
+                const err = json_get(res, "error")
+                if (is_valid(err)) { return `AGY Error: ${err}` }
+            }
+        }
+        return ""
+    }
+    if (h == 2) {
+        if (str_eq(str_trim(json_get(t, "type")), "text")) {
+            const data = json_get(t, "data")
+            if (is_valid(data)) { return data }
+        }
+        return ""
+    }
+    const d1 = str_trim(json_get(t, "delta"))
+    if (is_valid(d1) && !str_starts_with(d1, "{")) { return d1 }
+    const d2 = str_trim(json_get(t, "text"))
+    if (is_valid(d2) && !str_starts_with(d2, "{")) { return d2 }
+    const part = json_get(t, "part")
+    if (is_valid(part)) {
+        const pt = json_get(part, "text")
+        if (is_valid(pt)) { return pt }
+    }
+    return ""
+}
+
+export function extract_acp_event_tool(line: string): string {
+    const t = str_trim(line)
+    if (!str_starts_with(t, "{")) { return "" }
+    const tn = str_trim(json_get(t, "tool_name"))
+    if (is_valid(tn)) { return tn }
+    const nm = str_trim(json_get(t, "tool"))
+    if (is_valid(nm)) { return nm }
+    const su = json_get(t, "step_update")
+    if (is_valid(su)) {
+        const st = str_trim(json_get(su, "tool_name"))
+        if (is_valid(st)) { return st }
+    }
+    return ""
+}
+
+export function extract_quoted_text(s: string): string {
+    let i: i64 = 0
+    const n = str_len(s)
+    while (i < n) {
+        const ch = str_sub(s, i, i + 1)
+        if (str_eq(ch, "'") || str_eq(ch, "\"")) {
+            let j = i + 1
+            while (j < n) {
+                const c2 = str_sub(s, j, j + 1)
+                if (str_eq(c2, ch)) {
+                    if (j > i + 1) { return str_sub(s, i + 1, j) }
+                    return ""
+                }
+                j = j + 1
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}

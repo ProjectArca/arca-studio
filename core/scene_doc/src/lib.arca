@@ -1,0 +1,133 @@
+/// Pure sans-I/O Arca Studio Document, Modes, Timeline & Annotation Model (`caps = []`).
+
+import { to_string } from "std/string"
+
+export function mode_count(): i64 { return 5 }
+
+export function mode_name(mode: i64): string {
+    if (mode == 1) { return "ThreeJS Design" }
+    if (mode == 2) { return "HTML Video Motion" }
+    if (mode == 3) { return "ThreeJS 3D Asset" }
+    if (mode == 4) { return "3D Development" }
+    return "Game Development Environment"
+}
+
+export function mode_short(mode: i64): string {
+    if (mode == 1) { return "ThreeJS Design" }
+    if (mode == 2) { return "HTML Motion" }
+    if (mode == 3) { return "3D Asset" }
+    if (mode == 4) { return "3D Dev" }
+    return "Game Env"
+}
+
+export function mode_ext(mode: i64): string {
+    if (mode == 1) { return ".threejs" }
+    if (mode == 2) { return ".html" }
+    if (mode == 3) { return ".asset" }
+    if (mode == 4) { return ".dev" }
+    return ".scene"
+}
+
+export function mode_renderer_label(mode: i64): string {
+    if (mode == 1) { return "Three.js PBR" }
+    if (mode == 2) { return "ArcaMotion 60FPS" }
+    if (mode == 3) { return "Three.js + CSG" }
+    if (mode == 4) { return "Arca3D WebGL2" }
+    return "Arca3D + Three.js"
+}
+
+export function lighting_name(idx: i64): string {
+    const m = idx % 3
+    if (m == 0) { return "Studio Dark" }
+    if (m == 1) { return "Neutral Key" }
+    return "Architectural Rim"
+}
+
+export function format_timecode(sec: f64): string {
+    const clamped = if sec < 0.0 { 0.0 } else { sec }
+    const total_tenths = to_i64(clamped * 10.0 + 0.5)
+    const whole = total_tenths / 10
+    const tenths = total_tenths % 10
+    const mins = whole / 60
+    const secs = whole % 60
+    const mm = if mins < 10 { `0${mins}` } else { `${mins}` }
+    const ss = if secs < 10 { `0${secs}` } else { `${secs}` }
+    return `${mm}:${ss}.${tenths}`
+}
+
+export function format_frame_readout(sec: f64, fps: i64, duration_sec: f64): string {
+    const cur = to_i64(sec * to_f64(fps))
+    const tot = to_i64(duration_sec * to_f64(fps))
+    let cs = to_string(cur)
+    while (cs.len() < 4) { cs = "0" + cs }
+    let ts = to_string(tot)
+    while (ts.len() < 4) { ts = "0" + ts }
+    return `FRAME ${cs} / ${ts}`
+}
+
+export function starter_source_for_mode(
+    mode: i64,
+    file_name: string,
+    sign_text: string,
+    particles: bool,
+    terrain: bool
+): string {
+    if (mode == 2) {
+        return `<!-- ArcaMotion Composition: ${file_name} (1080p 60FPS MP4 ready) -->
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><style>
+  body { margin:0; background:#09090b; color:#fafafa; font-family:Inter,sans-serif; display:grid; place-items:center; height:100vh; }
+  .frame { text-align:center; }
+  .kicker { font-family:'JetBrains Mono',monospace; font-size:14px; letter-spacing:.18em; color:#6366f1; text-transform:uppercase; }
+  h1 { font-size:76px; font-weight:700; letter-spacing:-.04em; margin:12px 0; }
+  p { color:#a1a1aa; font-size:20px; }
+</style></head>
+<body data-fps="60" data-duration="10" data-width="1920" data-height="1080">
+  <div class="frame">
+    <div class="kicker">ArcaMotion Engine · 1080p 60FPS</div>
+    <h1>${sign_text}</h1>
+    <p>Deterministic HTML / CSS / SVG / Canvas to MP4</p>
+  </div>
+</body>
+</html>`
+    }
+    if (mode == 1) {
+        return `// Arca Studio Three.js Design — ${file_name}
+import * as THREE from 'three';
+
+export function mountDesign(scene) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xd4d4d8, metalness: 0.85, roughness: 0.18
+  });
+  const mesh = new THREE.Mesh(new THREE.TorusKnotGeometry(1.35, 0.38, 128, 32), mat);
+  mesh.position.y = 2.0;
+  scene.add(mesh);
+  return { title: "${sign_text}", particles: ${particles}, terrain: ${terrain} };
+}`
+    }
+    if (mode == 3) {
+        return `// Arca3D Precision f64 CSG/SDF Asset — ${file_name}
+import { sdf_tree_create, sdf_round_box, sdf_cylinder_z, sdf_smooth_subtract, sdf_to_mesh, export_mesh_glb } from "arca3d"
+
+export function buildAsset() {
+  const t = sdf_tree_create(16)
+  const body = sdf_round_box(t, 0.0, 0.0, 0.0, 1.05, 0.72, 0.85, 0.16)
+  const bore = sdf_cylinder_z(t, 0.0, 0.08, 0.0, 0.44, 1.4)
+  const solid = sdf_smooth_subtract(t, body, bore, 0.06)
+  const mesh = sdf_to_mesh(1, t, solid, -1.75, -0.95, -1.15, 1.75, 1.05, 1.15, 32)
+  return export_mesh_glb(mesh, 0.82, 0.86, 0.92, 0.92, 0.22)
+}`
+    }
+    return `// Arca Studio Scene & Physics Module — ${file_name}
+import { engine3d_create, mesh_precision_housing, physics_add_box, body_dynamic } from "arca3d"
+import { createSignMesh } from "./signage"
+
+export function mountScene(width: f64, height: f64) {
+  const eng = engine3d_create(512, 128, width, height, 1)
+  const hero = mesh_precision_housing(1, 30)
+  // Signage: "${sign_text}"
+  // Features: particles=${particles}, terrain=${terrain}, fps=60
+  return eng
+}`
+}

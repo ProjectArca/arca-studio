@@ -1,0 +1,67 @@
+/// Arca Studio v1.2 Obsidian Design System Tokens (exact match to HTML prototype).
+/// Inspired by Linear, Raycast, and Vercel Studio (`#09090b` / `#111114` / `#18181b`).
+
+import { Theme } from "ui"
+import { rt_slot_get, rt_slot_set } from "std/cell"
+
+function slot_studio_theme_mode(): i64 { return 90 }
+
+export function theme_is_dark(): bool {
+    return rt_slot_get(slot_studio_theme_mode()) != 1
+}
+
+export function theme_toggle() {
+    rt_slot_set(slot_studio_theme_mode(), theme_is_dark() ? 1 : 0)
+}
+
+export function bg_base(): i64 { return theme_is_dark() ? 0x09090BFF : 0xF8F8FAFF }
+export function bg_surface(): i64 { return theme_is_dark() ? 0x111114FF : 0xFFFFFFFF }
+export function bg_elevated(): i64 { return theme_is_dark() ? 0x18181BFF : 0xF1F1F5FF }
+export function bg_hover(): i64 { return theme_is_dark() ? 0x222226FF : 0xE7E7EEFF }
+export function bg_active(): i64 { return theme_is_dark() ? 0x27272DFF : 0xDCDCE5FF }
+
+export function border_subtle(): i64 { return theme_is_dark() ? 0xFFFFFF12 : 0x09090B12 }
+export function border_default(): i64 { return theme_is_dark() ? 0xFFFFFF1F : 0x09090B1F }
+export function border_strong(): i64 { return theme_is_dark() ? 0xFFFFFF33 : 0x09090B33 }
+
+export function text_primary(): i64 { return theme_is_dark() ? 0xFAFAFAFF : 0x09090BFF }
+export function text_secondary(): i64 { return theme_is_dark() ? 0xA1A1AAFF : 0x52525BFF }
+export function text_muted(): i64 { return theme_is_dark() ? 0x71717AFF : 0x71717AFF }
+
+export function accent_light(): i64 { return 0xE4E4E7FF }
+export function accent_fg(): i64 { return 0x09090BFF }
+export function semantic_active(): i64 { return 0x6366F1FF }
+export function semantic_connected(): i64 { return 0x10B981FF }
+export function semantic_warning(): i64 { return 0xF59E0BFF }
+export function semantic_danger(): i64 { return 0xEF4444FF }
+
+export function studio_ui_theme(): Theme {
+    const dark = theme_is_dark()
+    return Theme {
+        is_dark: dark,
+        bg: bg_base(),
+        surface: bg_surface(),
+        elevated: bg_elevated(),
+        modal: bg_surface(),
+        sidebar: bg_surface(),
+        rail: bg_surface(),
+        hover: bg_hover(),
+        active: bg_active(),
+        pill: bg_elevated(),
+        input: bg_base(),
+        backdrop: 0x000000BF,
+        accent: semantic_active(),
+        accent_hover: 0x4F46E5FF,
+        accent_soft: 0x6366F128,
+        primary: text_primary(),
+        secondary: text_secondary(),
+        muted: text_muted(),
+        white: 0xFAFAFAFF,
+        subtle: border_subtle(),
+        strong: border_strong(),
+        success: semantic_connected(),
+        warning: semantic_warning(),
+        danger: semantic_danger(),
+        info: 0x38BDF8FF
+    }
+}

@@ -1,0 +1,319 @@
+/// ForgeADE-Parity Model & ACP Harness Picker Modal.
+/// Exact layout matching ForgeADE screenshots:
+///   - Top bar: search input + "Providers" button -> jumps to Settings -> Providers
+///   - Left rail: HARNESSES (Internal + live-detected ACP CLIs)
+///   - Right panel: provider filter chips (All / Kenari / Kantor / ...) + grouped real models + checkmark
+///   - Bottom bar: green status dot + Reasoning effort segmented control (Low / Med / High / XHigh)
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Icon, Input, Scroll, Spacer, Modal, cn } from "ui"
+import {
+    icon_search, icon_settings, icon_sparkles, icon_cpu, icon_check, icon_bolt, icon_terminal
+} from "@/app/native/pkg/icons"
+import {
+    acp_harness_count, acp_harness_name, acp_harness_short, acp_harness_bin,
+    acp_model_count, acp_model_label, acp_model_id, effort_label
+} from "@/core/acp_bridge"
+import {
+    studio_get, studio_save, studio_clamp_scroll, is_cli_available, installed_cli_count,
+    unique_provider_names, provider_model_count,
+    studio_open_settings, studio_select_acp_model, studio_select_internal_model, studio_set_effort
+} from "../store/studio_state.arca"
+import { eq as str_eq, lower as str_lower, contains as str_contains, len as str_len } from "std/string"
+
+export function ModelPickerModal(): Element {
+    const s = studio_get()
+    if (!s.model_picker_open) {
+        return <Row className="w-0 h-0 overflow-hidden" />
+    }
+
+    const q = str_lower(s.model_search)
+    const pnames = unique_provider_names(s)
+    const ph = s.picker_harness_idx
+    const cli_ready = is_cli_available(s, ph)
+
+    return (
+        <Modal
+            open={true}
+            onBackdropClick={() => { const st = studio_get(); st.model_picker_open = false; studio_save(st) }}
+        >
+            <Col className="w-[700px] h-[500px] rounded-xl bg-surface border border-strong overflow-hidden">
+                {/* Top Search Bar + Providers Shortcut */}
+                <Row className="w-full h-[46px] px-3.5 gap-2.5 bg-base border-b border-subtle items-center shrink-0">
+                    <Icon iconId={icon_search()} size={14.5} className="text-muted" />
+                    <Input
+                        value={s.model_search}
+                        placeholder="Search models, providers, or harnesses..."
+                        focused={s.focus_id == "model_search"}
+                        className="flex-1 bg-transparent border-0 text-[12.5px] text-primary"
+                        onClick={() => { const st = studio_get(); st.focus_id = "model_search"; studio_save(st) }}
+                        onChange={(v: string) => { const st = studio_get(); st.model_search = v; studio_save(st) }}
+                    />
+                    <Row
+                        className="h-7 px-2.5 gap-1.5 rounded-md bg-elevated hover:bg-hover border border-strong items-center cursor-pointer shrink-0"
+                        onClick={() => studio_open_settings(0)}
+                    >
+                        <Icon iconId={icon_settings()} size={12.5} className="text-secondary" />
+                        <Text className="text-[11px] font-medium text-primary">Providers</Text>
+                    </Row>
+                </Row>
+
+                {/* Body: Left HARNESSES Rail + Right Model List */}
+                <Row className="w-full flex-1 overflow-hidden">
+                    {/* Left HARNESSES Rail */}
+                    <Col className="w-[192px] h-full bg-base border-r border-subtle p-2 gap-1 shrink-0 overflow-hidden">
+                        <Text className="px-2 py-1 text-[9.5px] font-mono text-muted">HARNESSES</Text>
+                        <Scroll className="flex-1 gap-0.5">
+                            {mapRange(acp_harness_count(), (h: i64) => {
+                                const avail = is_cli_available(s, h)
+                                const active_tab = ph == h
+                                const selected_harness = s.harness_idx == h
+                                const label = if h == 0 { "ForgeADE Internal" } else { acp_harness_name(h) }
+                                return (
+                                    <Row
+                                        className={cn(
+                                            "w-full h-8 px-2 gap-2 rounded-md items-center cursor-pointer",
+                                            active_tab ? "bg-accent-soft border border-accent" : "border border-transparent hover:bg-hover"
+                                        )}
+                                        onClick={() => {
+                                            const st = studio_get()
+                                            st.picker_harness_idx = h
+                                            studio_save(st)
+                                        }}
+                                    >
+                                        <Icon
+                                            iconId={if h == 0 { icon_bolt() } else { icon_sparkles() }}
+                                            size={13.0}
+                                            className={active_tab ? "text-accent" : (avail ? "text-secondary" : "text-muted")}
+                                        />
+                                        <Text className={cn("flex-1 text-[11px] font-medium",
+                                            active_tab ? "text-primary" : (avail ? "text-secondary" : "text-muted"))}>
+                                            {label}
+                                        </Text>
+                                        {selected_harness && (
+                                            <Row className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
+                                        )}
+                                        {!selected_harness && !avail && (
+                                            <Text className="text-[9px] font-mono text-muted shrink-0">off</Text>
+                                        )}
+                                    </Row>
+                                )
+                            })}
+                        </Scroll>
+                    </Col>
+
+                    {/* Right Panel */}
+                    <Col className="flex-1 h-full bg-surface overflow-hidden">
+                        {/* Internal Provider Tab (h == 0) */}
+                        {ph == 0 && (
+                            <Col className="w-full h-full overflow-hidden">
+                                {/* Provider Filter Chips (two compact rows so all providers fit without clipping) */}
+                                <Col className="w-full px-3 py-2 gap-1.5 border-b border-subtle shrink-0">
+                                    <Row className="w-full gap-1.5 items-center">
+                                        <Row
+                                            className={cn("h-6 px-2.5 rounded-md border items-center cursor-pointer shrink-0",
+                                                str_eq(s.prov_filter, "All")
+                                                    ? "bg-[#E4E4E7FF] border-transparent"
+                                                    : "bg-base hover:bg-hover border-subtle")}
+                                            onClick={() => { const st = studio_get(); st.prov_filter = "All"; studio_save(st) }}
+                                        >
+                                            <Text className={cn("text-[10.5px] font-semibold",
+                                                str_eq(s.prov_filter, "All") ? "text-[#09090BFF]" : "text-secondary")}>
+                                                All
+                                            </Text>
+                                        </Row>
+                                        {mapRange(if pnames.len() < 3 { pnames.len() } else { 3 }, (pi: i64) => {
+                                            const pn = pnames.get(pi)
+                                            const active_f = str_eq(s.prov_filter, pn)
+                                            return (
+                                                <Row
+                                                    className={cn("h-6 px-2 gap-1 rounded-md border items-center cursor-pointer shrink-0",
+                                                        active_f
+                                                            ? "bg-accent-soft border-accent"
+                                                            : "bg-base hover:bg-hover border-subtle")}
+                                                    onClick={() => { const st = studio_get(); st.prov_filter = pn; studio_save(st) }}
+                                                >
+                                                    <Icon iconId={icon_cpu()} size={10.5} className={active_f ? "text-accent" : "text-success"} />
+                                                    <Text className={cn("text-[10px] font-medium", active_f ? "text-primary" : "text-secondary")}>
+                                                        {pn}
+                                                    </Text>
+                                                </Row>
+                                            )
+                                        })}
+                                    </Row>
+                                    {pnames.len() > 3 && (
+                                        <Row className="w-full gap-1.5 items-center">
+                                            {mapRange(pnames.len() - 3, (off: i64) => {
+                                                const pn = pnames.get(off + 3)
+                                                const active_f = str_eq(s.prov_filter, pn)
+                                                return (
+                                                    <Row
+                                                        className={cn("h-6 px-2 gap-1 rounded-md border items-center cursor-pointer shrink-0",
+                                                            active_f
+                                                                ? "bg-accent-soft border-accent"
+                                                                : "bg-base hover:bg-hover border-subtle")}
+                                                        onClick={() => { const st = studio_get(); st.prov_filter = pn; studio_save(st) }}
+                                                    >
+                                                        <Icon iconId={icon_cpu()} size={10.5} className={active_f ? "text-accent" : "text-success"} />
+                                                        <Text className={cn("text-[10px] font-medium", active_f ? "text-primary" : "text-secondary")}>
+                                                            {pn}
+                                                        </Text>
+                                                    </Row>
+                                                )
+                                            })}
+                                        </Row>
+                                    )}
+                                </Col>
+
+                                {/* Scrollable Grouped Models */}
+                                <Scroll
+                                    scrollY={s.picker_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.picker_scroll_y = studio_clamp_scroll(st.picker_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 p-2.5 gap-1.5"
+                                >
+                                    {s.prov_models.len() == 0 && (
+                                        <Col className="w-full p-5 gap-2 items-center justify-center rounded-lg bg-base border border-subtle">
+                                            <Text className="text-xs font-medium text-primary">No internal providers loaded</Text>
+                                            <Text className="text-[11px] text-muted">Click Providers above to import ~/.forge-ade/providers_config.json</Text>
+                                        </Col>
+                                    )}
+                                    {mapRange(pnames.len(), (pi: i64) => {
+                                        const pn = pnames.get(pi)
+                                        if (!str_eq(s.prov_filter, "All") && !str_eq(s.prov_filter, pn)) {
+                                            return <Row className="h-0 overflow-hidden" />
+                                        }
+                                        return (
+                                            <Col className="w-full gap-1 pb-2">
+                                                <Row className="w-full px-2 py-1 items-center">
+                                                    <Icon iconId={icon_cpu()} size={11.5} className="text-success" />
+                                                    <Text className="pl-1.5 text-[10px] font-mono text-muted">{pn}</Text>
+                                                    <Spacer />
+                                                    <Text className="text-[10px] font-mono text-muted">{`${provider_model_count(s, pn)} ${if provider_model_count(s, pn) == 1 { "model" } else { "models" }}`}</Text>
+                                                </Row>
+                                                {mapRange(s.prov_models.len(), (mi: i64) => {
+                                                    if (!str_eq(s.prov_names.get(mi), pn)) {
+                                                        return <Row className="h-0 overflow-hidden" />
+                                                    }
+                                                    const mid = s.prov_models.get(mi)
+                                                    if (str_len(q) > 0 && !str_contains(str_lower(mid), q) && !str_contains(str_lower(pn), q)) {
+                                                        return <Row className="h-0 overflow-hidden" />
+                                                    }
+                                                    const is_sel = s.harness_idx == 0 && s.active_prov_idx == mi
+                                                    return (
+                                                        <Row
+                                                            className={cn(
+                                                                "w-full h-9 px-2.5 gap-2 rounded-md border items-center cursor-pointer",
+                                                                is_sel
+                                                                    ? "bg-accent-soft border-accent"
+                                                                    : "bg-transparent hover:bg-hover border-transparent"
+                                                            )}
+                                                            onClick={() => studio_select_internal_model(mi)}
+                                                        >
+                                                            <Icon iconId={icon_bolt()} size={13.0} className={is_sel ? "text-accent" : "text-success"} />
+                                                            <Text className={cn("flex-1 text-xs font-medium", is_sel ? "text-primary" : "text-secondary")}>
+                                                                {mid}
+                                                            </Text>
+                                                            {is_sel && <Icon iconId={icon_check()} size={14.0} className="text-accent" />}
+                                                        </Row>
+                                                    )
+                                                })}
+                                            </Col>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+
+                        {/* ACP CLI Harness Tab (h >= 1) */}
+                        {ph >= 1 && (
+                            <Col className="w-full h-full overflow-hidden">
+                                <Row className="w-full h-9 px-3 border-b border-subtle items-center shrink-0">
+                                    <Icon iconId={icon_sparkles()} size={12.5} className="text-accent" />
+                                    <Text className="pl-1.5 text-[10.5px] font-mono text-secondary font-semibold">{acp_harness_name(ph)}</Text>
+                                    <Spacer />
+                                    <Text className="text-[10px] font-mono text-muted">
+                                        {if cli_ready { `${acp_model_count(ph)} models` } else { `CLI "${acp_harness_bin(ph)}" not found` }}
+                                    </Text>
+                                </Row>
+
+                                <Scroll
+                                    scrollY={s.picker_scroll_y}
+                                    onScroll={(dy: f64) => { const st = studio_get(); st.picker_scroll_y = studio_clamp_scroll(st.picker_scroll_y, dy); studio_save(st) }}
+                                    className="flex-1 p-2.5 gap-1"
+                                >
+                                    {!cli_ready && (
+                                        <Row className="w-full p-3 mb-1 rounded-lg bg-base border border-subtle gap-2 items-center">
+                                            <Icon iconId={icon_terminal()} size={13.5} className="text-muted" />
+                                            <Text className="text-[11px] text-muted">{`"${acp_harness_bin(ph)}" is not detected on PATH. Install it or choose another harness.`}</Text>
+                                        </Row>
+                                    )}
+                                    {mapRange(acp_model_count(ph), (mi: i64) => {
+                                        const lbl = acp_model_label(ph, mi)
+                                        const mid = acp_model_id(ph, mi)
+                                        if (str_len(q) > 0 && !str_contains(str_lower(lbl), q) && !str_contains(str_lower(mid), q) && !str_contains(str_lower(acp_harness_name(ph)), q)) {
+                                            return <Row className="h-0 overflow-hidden" />
+                                        }
+                                        const is_sel = s.harness_idx == ph && s.active_acp_model_idx == mi
+                                        return (
+                                            <Row
+                                                className={cn(
+                                                    "w-full h-10 px-3 gap-2.5 rounded-md border items-center cursor-pointer",
+                                                    is_sel
+                                                        ? "bg-accent-soft border-accent"
+                                                        : "bg-transparent hover:bg-hover border-transparent"
+                                                )}
+                                                onClick={() => studio_select_acp_model(ph, mi)}
+                                            >
+                                                <Icon iconId={icon_sparkles()} size={13.5} className={is_sel ? "text-accent" : "text-muted"} />
+                                                <Text className={cn("flex-1 text-xs font-medium", is_sel ? "text-primary" : "text-secondary")}>
+                                                    {lbl}
+                                                </Text>
+                                                <Row className="h-5 px-2 rounded bg-elevated border border-subtle items-center">
+                                                    <Text className="text-[10px] font-mono text-secondary">
+                                                        {if str_contains(lbl, "XHigh") { "XHigh" } else if str_contains(lbl, "Medium") { "Med" } else if str_contains(lbl, "Low") { "Low" } else if str_contains(lbl, "High") { "High" } else { effort_label(s.effort_idx) }}
+                                                    </Text>
+                                                </Row>
+                                                {is_sel && <Icon iconId={icon_check()} size={14.0} className="text-accent" />}
+                                            </Row>
+                                        )
+                                    })}
+                                </Scroll>
+                            </Col>
+                        )}
+                    </Col>
+                </Row>
+
+                {/* Bottom Status Bar + Reasoning Effort Segmented Control */}
+                <Row className="w-full h-[42px] px-3.5 bg-base border-t border-subtle items-center shrink-0">
+                    <Row className="gap-2 items-center">
+                        <Row className="w-2 h-2 rounded-full bg-success" />
+                        <Text className="text-[11px] text-secondary">{`ACP Agents & Local LLMs ready (${installed_cli_count(s)} CLIs · ${s.prov_models.len()} internal)`}</Text>
+                    </Row>
+                    <Spacer />
+                    <Row className="gap-2 items-center">
+                        <Text className="text-[11px] text-muted">Reasoning</Text>
+                        <Row className="p-0.5 gap-0.5 rounded-md bg-surface border border-subtle">
+                            {mapRange(4, (ei: i64) => {
+                                const act = s.effort_idx == ei
+                                return (
+                                    <Row
+                                        className={cn(
+                                            "h-6 px-2.5 rounded items-center justify-center cursor-pointer",
+                                            act ? "bg-[#E4E4E7FF]" : "hover:bg-hover"
+                                        )}
+                                        onClick={() => studio_set_effort(ei)}
+                                    >
+                                        <Text className={cn("text-[10.5px] font-semibold",
+                                            act ? "text-[#09090BFF]" : "text-secondary")}>
+                                            {effort_label(ei)}
+                                        </Text>
+                                    </Row>
+                                )
+                            })}
+                        </Row>
+                    </Row>
+                </Row>
+            </Col>
+        </Modal>
+    )
+}

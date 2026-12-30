@@ -1,0 +1,37 @@
+[package]
+name = "arca-studio"
+version = "1.2.0"
+arca = "0.3.0"
+edition = "2026"
+caps = ["Ui", "Clipboard", "Fs", "Net", "Env", "Process", "Tty", "Stdio", "Clock"]
+test_caps = ["Fs", "Env", "Process", "Stdio"]
+
+[dependencies]
+react = { path = "../../research/arca/pkg/react" }
+ui = { path = "../../research/arca/pkg/ui" }
+native = { path = "../../research/arca/pkg/native", caps = ["Ui", "Clipboard", "Fs", "Net", "Process", "Tty", "Stdio", "Env"], allow_ffi = true }
+arca3d = { path = "../../research/arca/pkg/arca3d" }
+arca3d_native = { path = "../../research/arca/pkg/arca3d_native", caps = ["Ui", "Clock", "Fs", "Stdio"], allow_ffi = true }
+arca_jsc = { path = "../../research/arca/pkg/arca_jsc", caps = ["Ui", "Clock", "Fs", "Stdio"], allow_ffi = true }
+arca_three = { path = "../../research/arca/pkg/arca_three", caps = ["Ui", "Clock", "Fs", "Stdio"], allow_ffi = true }
+mcp = { path = "../../research/arca/pkg/mcp" }
+jsonrpc = { path = "../../research/arca/pkg/jsonrpc" }
+diff = { path = "../../research/arca/pkg/diff" }
+walk = { path = "../../research/arca/pkg/walk", caps = ["Fs"] }
+watch = { path = "../../research/arca/pkg/watch", caps = ["Fs"] }
+fuzzy = { path = "../../research/arca/pkg/fuzzy" }
+
+[[grant]]
+via = ["arca_jsc", "arca3d_native"]
+caps = ["Fs", "Stdio", "Ui", "Clock"]
+allow_ffi = true
+
+[[grant]]
+via = ["arca_three", "arca3d_native"]
+caps = ["Fs", "Stdio", "Ui", "Clock"]
+allow_ffi = true
+
+[[grant]]
+via = ["arca_three", "arca_jsc"]
+caps = ["Fs", "Stdio", "Ui", "Clock"]
+allow_ffi = true

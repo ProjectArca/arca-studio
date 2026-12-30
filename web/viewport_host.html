@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Arca Studio Viewport Host</title>
+<style>
+  :root {
+    --bg: #09090b; --surface: rgba(17,17,20,0.92); --elevated: #18181b;
+    --b-subtle: rgba(255,255,255,0.08); --b-default: rgba(255,255,255,0.14); --b-strong: rgba(255,255,255,0.24);
+    --text: #fafafa; --muted: #a1a1aa; --dim: #71717a;
+    --indigo: #6366f1; --emerald: #10b981;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  body.annotate-mode { cursor: crosshair; }
+
+  /* Empty Canvas State (zero WebGL memory!) */
+  #empty-stage { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background-color: #09090b;
+    background-image: linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px),
+                      linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px);
+    background-size: 32px 32px; }
+  .empty-card { background: rgba(17,17,20,0.88); border: 1px solid var(--b-default); border-radius: 12px; padding: 20px 26px; text-align: center; max-width: 380px; }
+  .empty-title { font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+  .empty-sub { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .empty-badge { display: inline-block; margin-top: 10px; padding: 4px 10px; border-radius: 6px; background: var(--elevated); border: 1px solid var(--b-subtle); font: 500 10px ui-monospace, monospace; color: var(--indigo); }
+
+  /* Mode 2: ArcaMotion Kinetic HTML Stage */
+  #motion-stage { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background-color: #09090b;
+    background-image: linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px),
+                      linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px);
+    background-size: 32px 32px; }
+  .motion-card { width: min(86%, 720px); aspect-ratio: 16/9; border-radius: 14px; background: #0e0e12;
+    border: 1px solid var(--b-default); box-shadow: 0 24px 64px rgba(0,0,0,0.55); padding: 36px;
+    display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; }
+  .motion-kicker { font: 500 11px/1 ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; color: var(--indigo); }
+  .motion-title { font-size: clamp(32px, 5vw, 56px); font-weight: 700; letter-spacing: -0.04em; color: #fafafa; line-height: 1.05; }
+  .motion-sub { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .motion-foot { display: flex; justify-content: space-between; font: 500 10px/1 ui-monospace, monospace; color: var(--dim); border-top: 1px solid var(--b-subtle); padding-top: 12px; }
+
+  /* Annotation Layer */
+  #ann-layer { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+  .pin-card { position: absolute; pointer-events: auto; max-width: 240px; }
+  .pin-bubble { background: var(--surface); border: 1px solid var(--b-default); border-radius: 10px; padding: 8px 10px; }
+  .pin-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 10.5px; margin-bottom: 3px; }
+  .pin-dot-sm { display: inline-block; width: 6px; height: 6px; border-radius: 99px; background: var(--indigo); margin-right: 5px; }
+  .pin-time { font-family: ui-monospace, monospace; color: var(--dim); font-size: 9.5px; }
+  .pin-text { font-size: 11.5px; color: var(--muted); line-height: 1.38; }
+  .pin-anchor { width: 10px; height: 10px; border-radius: 99px; background: var(--indigo); border: 2px solid #09090b; margin-top: 5px; margin-left: 10px; }
+
+  /* Top-right Inline Signage Editor */
+  #inline-edit { position: fixed; top: 14px; right: 14px; z-index: 25; pointer-events: auto;
+    background: var(--surface); border: 1px solid var(--b-default);
+    border-radius: 8px; padding: 6px 10px; display: flex; align-items: center; gap: 7px; cursor: pointer; font-size: 11.5px; }
+  #inline-edit strong { font-family: ui-monospace, monospace; color: #fafafa; }
+  #inline-input { display: none; background: #09090b; border: 1px solid var(--b-strong); color: #fafafa;
+    border-radius: 5px; padding: 3px 7px; font: 500 11.5px ui-monospace, monospace; outline: none; width: 140px; }
+  #inline-apply { display: none; background: #e4e4e7; color: #09090b; border: 0; border-radius: 5px; padding: 3px 9px; font: 600 11px sans-serif; cursor: pointer; }
+
+  /* New Pin Popover */
+  #pin-popover { display: none; position: fixed; z-index: 30; width: 250px; background: var(--surface);
+    border: 1px solid var(--b-strong); border-radius: 10px; padding: 10px; pointer-events: auto; }
+  #pin-popover input { width: 100%; background: #09090b; border: 1px solid var(--b-default); border-radius: 6px; padding: 6px 8px;
+    color: #fafafa; font-size: 11.5px; outline: none; margin: 7px 0; }
+  .pop-btns { display: flex; justify-content: flex-end; gap: 6px; }
+  .pop-btns button { border: 0; border-radius: 6px; padding: 4px 10px; font: 600 11px sans-serif; cursor: pointer; }
+  .btn-cancel { background: transparent; color: var(--muted); }
+  .btn-ok { background: #e4e4e7; color: #09090b; }
+
+  /* Floating Bottom Viewport Toolbar */
+  #toolbar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 25;
+    display: flex; align-items: center; gap: 3px; background: var(--surface);
+    border: 1px solid var(--b-default); border-radius: 10px; padding: 4px; }
+  .tb-btn { height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: transparent;
+    color: var(--muted); font: 500 11.5px sans-serif; cursor: pointer; }
+  .tb-btn:hover { background: #222226; color: #fafafa; }
+  .tb-btn.active { background: #18181b; border-color: var(--b-subtle); color: #fafafa; }
+  .tb-sep { width: 1px; height: 16px; background: var(--b-subtle); margin: 0 3px; }
+  #hud-badge { position: fixed; top: 14px; left: 14px; z-index: 22; font: 500 10px/1 ui-monospace, monospace;
+    padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--b-subtle); color: var(--muted); pointer-events: none; }
+  #hud-badge span { color: var(--emerald); }
+</style>
+</head>
+<body>
+<canvas id="c-three" style="display:none"></canvas>
+<canvas id="c-arca3d" style="display:none"></canvas>
+
+<div id="empty-stage">
+  <div class="empty-card">
+    <div class="empty-title">Empty Canvas</div>
+    <div class="empty-sub">New project ready. Ask Arca Copilot to generate a 3D scene, CSG solid, or Motion composition — or click a Preset in the sidebar.</div>
+    <div class="empty-badge" id="empty-mode-label">Game Development Environment</div>
+  </div>
+</div>
+
+<div id="motion-stage">
+  <div class="motion-card">
+    <div class="motion-kicker">ArcaMotion Engine · 1080p 60FPS</div>
+    <div>
+      <div class="motion-title" id="motion-title">ARCA HUB</div>
+      <div class="motion-sub">Deterministic HTML / CSS / SVG / Canvas to MP4 · Zero Chrome</div>
+    </div>
+    <div class="motion-foot">
+      <span>CURVE: CUBIC-OUT · H.264 VIDEOTOOLBOX</span>
+      <span id="motion-frame">FRAME 0000 / 0600</span>
+    </div>
+  </div>
+</div>
+
+<div id="hud-badge"><span>●</span> <b id="hud-engine">Empty Canvas</b> · <b id="hud-light">Studio Dark</b></div>
+
+<div id="ann-layer"><div id="custom-pins"></div></div>
+
+<div id="inline-edit" onclick="startSignEdit()">
+  <span style="color:#a1a1aa">Text:</span>
+  <strong id="sign-label">ARCA HUB</strong>
+  <input id="inline-input" type="text" value="ARCA HUB" onkeydown="if(event.key==='Enter')commitSignEdit(); if(event.key==='Escape')cancelSignEdit();" onclick="event.stopPropagation()"/>
+  <button id="inline-apply" onclick="event.stopPropagation();commitSignEdit()">Apply</button>
+</div>
+
+<div id="pin-popover">
+  <div style="font-size:11px;font-weight:600;color:#fafafa">Pin at <span id="pop-time" style="color:#6366f1;font-family:monospace">00:00.0</span></div>
+  <input id="pop-input" type="text" placeholder="Instruct ACP Agent at this point..." onkeydown="if(event.key==='Enter')submitPin(); if(event.key==='Escape')closePin();"/>
+  <div class="pop-btns">
+    <button class="btn-cancel" onclick="closePin()">Cancel</button>
+    <button class="btn-ok" onclick="submitPin()">Dispatch</button>
+  </div>
+</div>
+
+<div id="toolbar">
+  <button class="tb-btn active" id="tb-orbit" onclick="setTool('orbit')">Orbit</button>
+  <button class="tb-btn" id="tb-annotate" onclick="setTool('annotate')">Annotate</button>
+  <div class="tb-sep"></div>
+  <button class="tb-btn" id="tb-wire" onclick="toggleWireframe()">Inspect</button>
+  <button class="tb-btn" id="tb-light" onclick="cycleLighting()">Lighting</button>
+  <button class="tb-btn" id="tb-ball" onclick="launchPhysicsBall()">Launch</button>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const post = (obj) => { try { if (window.arcaPost) window.arcaPost(obj); } catch (_) {} };
+  const MODE_LABELS = ['', 'ThreeJS Design', 'HTML Video Motion', 'ThreeJS 3D Asset', '3D Development', 'Game Development Environment'];
+  const LIGHT_NAMES = ['Studio Dark', 'Neutral Key', 'Architectural Rim'];
+
+  const state = {
+    mode: 5,
+    empty: true,
+    tool: 'orbit',
+    wireframe: false,
+    particles: false,
+    terrain: false,
+    dolly: false,
+    lighting: 0,
+    signText: 'ARCA HUB',
+    playing: false,
+    timeSec: 0.0,
+    durationSec: 10.0,
+    pendingX: 0,
+    pendingY: 0,
+  };
+
+  const cThree = document.getElementById('c-three');
+  const cArca = document.getElementById('c-arca3d');
+  const motionStage = document.getElementById('motion-stage');
+  const emptyStage = document.getElementById('empty-stage');
+
+  let arcaMod = null, arcaApp = null, arcaPlayer = null, arcaReady = false, arcaLoading = false;
+  let threeLoading = false, threeOk = false, scene, cam, renderer, group, signMesh, actor, ambL, keyL, rimL, particlesObj;
+  const sph = { theta: 0.72, phi: 1.15, radius: 10.5 };
+  let dragging = false, prevX = 0, prevY = 0;
+  let rafId = 0, needsRender = false, lastDrawMs = 0;
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  function disposeArca3D() {
+    if (arcaPlayer && arcaPlayer.dispose) arcaPlayer.dispose();
+    arcaPlayer = null; arcaMod = null; arcaApp = null; arcaReady = false;
+  }
+
+  function disposeThree() {
+    if (renderer) {
+      try { renderer.dispose(); renderer.forceContextLoss(); } catch (_) {}
+    }
+    renderer = null; scene = null; cam = null; group = null; signMesh = null; actor = null; particlesObj = null; threeOk = false;
+  }
+
+  async function ensureArca3D() {
+    if (arcaReady || arcaLoading) return;
+    disposeThree();
+    arcaLoading = true;
+    try {
+      if (typeof loadArcaWasm !== 'function') await loadScript('./arca3d_studio.js');
+      if (typeof createArca3DPlayerV2 !== 'function') await loadScript('./arca3d-player-v2.js');
+      const resp = await fetch('./arca3d_studio.wasm');
+      arcaMod = await loadArcaWasm(await resp.arrayBuffer());
+      arcaPlayer = createArca3DPlayerV2(cArca, arcaMod, { maxDpr: 1 });
+      const sz = arcaPlayer.resize();
+      arcaApp = arcaMod.exports.wasm_init(sz.width, sz.height);
+      arcaReady = true;
+      updateEngineVisibility();
+      requestRender();
+      post({ type: 'ready', engine: 'arca3d_v2' });
+    } catch (err) {
+      post({ type: 'log', msg: 'Arca3D init error: ' + String(err) });
+    } finally {
+      arcaLoading = false;
+    }
+  }
+
+  async function ensureThree() {
+    if (threeOk || threeLoading) return;
+    disposeArca3D();
+    threeLoading = true;
+    try {
+      if (typeof THREE === 'undefined') {
+        await loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js');
+      }
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x09090b);
+      cam = new THREE.PerspectiveCamera(45, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 100);
+      renderer = new THREE.WebGLRenderer({ canvas: cThree, antialias: true, alpha: false, stencil: false, powerPreference: 'default' });
+      renderer.setPixelRatio(1);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      ambL = new THREE.AmbientLight(0xffffff, 0.5);
+      keyL = new THREE.DirectionalLight(0xffffff, 1.0); keyL.position.set(7, 12, 8);
+      rimL = new THREE.DirectionalLight(0x6366f1, 0.7); rimL.position.set(-8, 6, -6);
+      scene.add(ambL, keyL, rimL);
+      group = new THREE.Group();
+      scene.add(group);
+      threeOk = true;
+      rebuildThreeScene();
+      updateThreeCam();
+      updateEngineVisibility();
+      requestRender();
+    } catch (_) {
+      // Offline fallback to Arca3D
+      await ensureArca3D();
+    } finally {
+      threeLoading = false;
+    }
+  }
+
+  function updateThreeCam() {
+    if (!cam) return;
+    cam.position.set(
+      sph.radius * Math.sin(sph.phi) * Math.sin(sph.theta),
+      sph.radius * Math.cos(sph.phi),
+      sph.radius * Math.sin(sph.phi) * Math.cos(sph.theta)
+    );
+    cam.lookAt(0, 1.1, 0);
+  }
+
+  function rebuildThreeScene() {
+    if (!threeOk || !group) return;
+    while (group.children.length) group.remove(group.children[0]);
+    signMesh = null; actor = null; particlesObj = null;
+    group.add(new THREE.GridHelper(22, 22, 0x3f3f46, 0x18181b));
+    if (state.mode === 1) {
+      actor = new THREE.Mesh(
+        new THREE.TorusKnotGeometry(1.3, 0.36, 96, 24),
+        new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.85, roughness: 0.18 })
+      );
+      actor.position.y = 2.0; group.add(actor);
+    } else if (state.mode === 3) {
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.45, 0.82), new THREE.MeshStandardMaterial({ color: 0x3f3f46, metalness: 0.72, roughness: 0.28 }));
+      torso.position.y = 1.6; group.add(torso); actor = torso;
+    }
+    group.traverse(o => { if (o.isMesh && o.material) o.material.wireframe = state.wireframe; });
+  }
+
+  function updateEngineVisibility() {
+    const useEmpty = state.empty;
+    const useMotion = !useEmpty && state.mode === 2;
+    const useThree = !useEmpty && !useMotion && (state.mode === 1 || state.mode === 3) && threeOk;
+    const useArca = !useEmpty && !useMotion && !useThree && arcaReady;
+    emptyStage.style.display = useEmpty ? 'flex' : 'none';
+    motionStage.style.display = useMotion ? 'flex' : 'none';
+    cArca.style.display = useArca ? 'block' : 'none';
+    cThree.style.display = useThree ? 'block' : 'none';
+    document.getElementById('empty-mode-label').textContent = MODE_LABELS[state.mode] || 'Arca Studio';
+    const engLabel = useEmpty ? 'Empty Canvas' : (useMotion ? 'ArcaMotion 60FPS' : (useArca ? 'Arca3D WebGL2' : (useThree ? 'Three.js PBR' : 'Loading...')));
+    document.getElementById('hud-engine').textContent = engLabel;
+    document.getElementById('hud-light').textContent = LIGHT_NAMES[state.lighting % 3];
+  }
+
+  function renderOnce(dt) {
+    if (state.empty || state.mode === 2) return;
+    if (arcaReady && cArca.style.display !== 'none') {
+      const cmdPtr = arcaMod.exports.wasm_frame(arcaApp, dt);
+      arcaPlayer.execute(cmdPtr);
+    } else if (threeOk && cThree.style.display !== 'none') {
+      if (actor && state.playing) { actor.rotation.y += dt * 0.45; }
+      renderer.render(scene, cam);
+    }
+  }
+
+  function loop(now) {
+    rafId = 0;
+    const shouldKeepRunning = !state.empty && state.mode !== 2 && (state.playing || dragging);
+    if (!needsRender && !shouldKeepRunning) return;
+    // Cap idle continuous loop to ~30fps to save memory/GPU
+    if (!needsRender && !dragging && (now - lastDrawMs) < 32) {
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
+    const dt = lastDrawMs > 0 ? Math.min(0.05, Math.max(0.001, (now - lastDrawMs) / 1000)) : 0.016;
+    lastDrawMs = now;
+    needsRender = false;
+    if (state.playing && !state.empty) {
+      state.timeSec = (state.timeSec + dt) % state.durationSec;
+      window.arcaStudio.setTime(state.timeSec);
+    }
+    renderOnce(state.playing ? dt : 0.0);
+    if (shouldKeepRunning) rafId = requestAnimationFrame(loop);
+  }
+
+  function requestRender() {
+    needsRender = true;
+    if (!rafId) rafId = requestAnimationFrame(loop);
+  }
+
+  function fmtTime(s) {
+    const cs = Math.max(0, s);
+    const whole = Math.floor(cs);
+    const t = Math.floor((cs - whole) * 10);
+    return `00:${whole < 10 ? '0' : ''}${whole}.${t}`;
+  }
+
+  window.addEventListener('resize', () => {
+    if (arcaReady && arcaPlayer) {
+      const sz = arcaPlayer.resize();
+      arcaMod.exports.wasm_resize(arcaApp, sz.width, sz.height);
+    }
+    if (threeOk && renderer && cam) {
+      cam.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      cam.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+    requestRender();
+  });
+
+  window.addEventListener('mousedown', (e) => {
+    if (e.target.closest('#toolbar') || e.target.closest('#inline-edit') || e.target.closest('#pin-popover') || e.target.closest('.pin-card')) return;
+    if (state.tool === 'annotate') {
+      state.pendingX = e.clientX; state.pendingY = e.clientY;
+      const pop = document.getElementById('pin-popover');
+      pop.style.left = Math.min(e.clientX, window.innerWidth - 266) + 'px';
+      pop.style.top = Math.min(e.clientY, window.innerHeight - 130) + 'px';
+      pop.style.display = 'block';
+      document.getElementById('pop-time').textContent = fmtTime(state.timeSec);
+      const inp = document.getElementById('pop-input'); inp.value = ''; inp.focus();
+      return;
+    }
+    dragging = true; prevX = e.clientX; prevY = e.clientY;
+    if (arcaReady) {
+      arcaMod.exports.wasm_mouse_pos(arcaApp, e.clientX, e.clientY);
+      arcaMod.exports.wasm_mouse_btn(arcaApp, e.button === 2 ? 1 : 0, 1);
+      requestRender();
+    }
+  });
+  window.addEventListener('mouseup', (e) => {
+    dragging = false;
+    if (arcaReady) { arcaMod.exports.wasm_mouse_btn(arcaApp, e.button === 2 ? 1 : 0, 0); requestRender(); }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    if (arcaReady) arcaMod.exports.wasm_mouse_pos(arcaApp, e.clientX, e.clientY);
+    if (threeOk) {
+      sph.theta -= (e.clientX - prevX) * 0.0065;
+      sph.phi = Math.max(0.25, Math.min(Math.PI / 2.05, sph.phi - (e.clientY - prevY) * 0.0065));
+      updateThreeCam();
+      prevX = e.clientX; prevY = e.clientY;
+    }
+    requestRender();
+  });
+  window.addEventListener('wheel', (e) => {
+    if (arcaReady) arcaMod.exports.wasm_wheel(arcaApp, e.deltaX, -e.deltaY * 0.02);
+    if (threeOk) { sph.radius = Math.max(4.5, Math.min(20, sph.radius + e.deltaY * 0.009)); updateThreeCam(); }
+    requestRender();
+  }, { passive: true });
+  window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  window.setTool = function(t) {
+    state.tool = t;
+    document.body.classList.toggle('annotate-mode', t === 'annotate');
+    document.getElementById('tb-orbit').classList.toggle('active', t === 'orbit');
+    document.getElementById('tb-annotate').classList.toggle('active', t === 'annotate');
+  };
+  window.toggleWireframe = function() {
+    state.wireframe = !state.wireframe;
+    document.getElementById('tb-wire').classList.toggle('active', state.wireframe);
+    if (arcaReady) { arcaMod.exports.wasm_key(arcaApp, 71, 1); arcaMod.exports.wasm_key(arcaApp, 71, 0); }
+    if (group) group.traverse(o => { if (o.isMesh && o.material) o.material.wireframe = state.wireframe; });
+    requestRender();
+  };
+  window.cycleLighting = function() {
+    state.lighting = (state.lighting + 1) % 3;
+    document.getElementById('hud-light').textContent = LIGHT_NAMES[state.lighting];
+    if (threeOk) {
+      if (state.lighting === 0) { ambL.intensity = 0.5; keyL.intensity = 1.0; scene.background.setHex(0x09090b); }
+      else if (state.lighting === 1) { ambL.intensity = 0.9; keyL.intensity = 1.1; scene.background.setHex(0x141418); }
+      else { ambL.intensity = 0.28; keyL.intensity = 0.7; scene.background.setHex(0x070709); }
+    }
+    requestRender();
+  };
+  window.launchPhysicsBall = function() {
+    if (state.empty) { window.arcaStudio.setEmpty(false); return; }
+    if (arcaReady) { arcaMod.exports.wasm_key(arcaApp, 32, 1); arcaMod.exports.wasm_key(arcaApp, 32, 0); state.playing = true; requestRender(); }
+  };
+  window.startSignEdit = function() {
+    document.getElementById('sign-label').style.display = 'none';
+    const inp = document.getElementById('inline-input');
+    inp.value = state.signText; inp.style.display = 'inline-block'; inp.focus(); inp.select();
+    document.getElementById('inline-apply').style.display = 'inline-block';
+  };
+  window.cancelSignEdit = function() {
+    document.getElementById('sign-label').style.display = 'inline';
+    document.getElementById('inline-input').style.display = 'none';
+    document.getElementById('inline-apply').style.display = 'none';
+  };
+  window.commitSignEdit = function() {
+    const val = document.getElementById('inline-input').value.trim();
+    if (val) { window.arcaStudio.setSignText(val); post({ type: 'sign_edit', text: val }); }
+    window.cancelSignEdit();
+  };
+  window.closePin = function() { document.getElementById('pin-popover').style.display = 'none'; };
+  window.submitPin = function() {
+    const txt = document.getElementById('pop-input').value.trim();
+    if (!txt) { window.closePin(); return; }
+    const box = document.createElement('div');
+    box.className = 'pin-card'; box.style.left = state.pendingX + 'px'; box.style.top = state.pendingY + 'px';
+    box.innerHTML = `<div class="pin-bubble"><div class="pin-head"><span><span class="pin-dot-sm"></span>Pinned</span><span class="pin-time">@${fmtTime(state.timeSec)}</span></div><div class="pin-text"></div></div><div class="pin-anchor"></div>`;
+    box.querySelector('.pin-text').textContent = txt;
+    document.getElementById('custom-pins').appendChild(box);
+    window.closePin();
+    post({ type: 'pin_dispatch', x: Math.round(state.pendingX), y: Math.round(state.pendingY), time: +state.timeSec.toFixed(1), prompt: txt });
+  };
+
+  window.arcaStudio = {
+    setEmpty(isEmpty) {
+      state.empty = !!isEmpty;
+      if (state.empty) {
+        state.playing = false;
+        disposeArca3D();
+        disposeThree();
+      } else {
+        if (state.mode === 1 || state.mode === 3) ensureThree();
+        else if (state.mode !== 2) ensureArca3D();
+      }
+      updateEngineVisibility();
+      if (!state.empty) requestRender();
+    },
+    setMode(m) {
+      state.mode = Number(m) || 5;
+      if (state.mode === 2) {
+        disposeArca3D(); disposeThree();
+      } else if (!state.empty) {
+        if (state.mode === 1 || state.mode === 3) ensureThree();
+        else ensureArca3D();
+      }
+      updateEngineVisibility();
+      requestRender();
+    },
+    setTime(sec) {
+      state.timeSec = Number(sec) || 0;
+      const frame = String(Math.floor(state.timeSec * 60)).padStart(4, '0');
+      document.getElementById('motion-frame').textContent = `FRAME ${frame} / 0600`;
+    },
+    setPlaying(p) {
+      state.playing = !!p;
+      if (state.playing) requestRender();
+    },
+    setSignText(txt) {
+      state.signText = String(txt || 'ARCA HUB');
+      document.getElementById('sign-label').textContent = state.signText;
+      document.getElementById('motion-title').textContent = state.signText;
+    },
+    toggleParticles() { state.particles = !state.particles; requestRender(); },
+    toggleTerrain() { state.terrain = !state.terrain; requestRender(); },
+    toggleDolly() { state.dolly = !state.dolly; requestRender(); },
+    cycleLighting: window.cycleLighting,
+    toggleWireframe: window.toggleWireframe,
+    launchBall: window.launchPhysicsBall,
+    setTool: window.setTool,
+  };
+
+  updateEngineVisibility();
+})();
+</script>
+</body>
+</html>

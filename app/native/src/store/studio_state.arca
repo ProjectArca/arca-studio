@@ -1,0 +1,1391 @@
+/// Reactive Arca Studio Application Store (`BoxCell<StudioState>` + `react_mark_dirty()`).
+/// Low-memory, zero-mock reactive store with:
+///   - Real ForgeADE Providers (`providers_config.json`) + Internal HTTP SSE streaming
+///   - Real Multi-Harness ACP CLIs (`agy`, `grok`, `opencode`, `cmd`, `maki`, `claude`, `codex`)
+///   - Real MCP Server registry (`arca-studio-mcp` built-in + `mcp_servers.json`)
+///   - Real Agent Skills (`~/.arca-studio/skills/`, `arcamotion/skills/`, `~/.forge-ade/skills/`)
+///   - Real ForgeADE Vault HTML scenes (`~/.forge-ade/3d/*.html`, `motion/*.html`, `studio/index.json`)
+///   - Real Multi-Session Project History (`~/.arca-studio/sessions/`)
+///   - Controlled `<Scroll>` offsets, Mode-synced Vault filtering, Empty Canvas for New Projects, Native Fullscreen
+
+import { BoxCell, rt_slot_get, rt_slot_set } from "std/cell"
+import { StringVec } from "std/collections"
+import { exists as fs_exists, read as fs_read, write as fs_write, mkdir_all as fs_mkdir_all } from "std/fs"
+import { current_dir, get as env_get } from "std/env"
+import { now_ms } from "std/time"
+import { get as json_get } from "std/json"
+import {
+    len as str_len, eq as str_eq, trim as str_trim, lower as str_lower, contains as str_contains,
+    split as str_split, split_count as str_split_count, parse_i64, to_string
+} from "std/string"
+import { react_mark_dirty } from "react"
+import { clamp_f64 } from "ui"
+import {
+    load_svg_icon, load_svg_icon_str, register_font,
+    react_win_w, react_win_h, react_scroll_max_y, window_toggle_fullscreen,
+    proc_stream_open, proc_stream_has_line, proc_stream_poll_line, proc_stream_status, proc_stream_close,
+    http_stream_open, http_stream_has_line, http_stream_poll_line, http_stream_status, http_stream_error, http_stream_close
+} from "native"
+import {
+    NativeViewport, native_metal_available, viewport_attach, viewport_set_frame, viewport_set_visible,
+    viewport_clear_scene, viewport_close, viewport_time_sec, viewport_poll_raw_event, viewport_ev_code, viewport_ev_x, viewport_ev_y
+} from "arca3d_native"
+import {
+    JscRuntime, jsc_available, jsc_create, jsc_destroy, jsc_eval, jsc_eval_file,
+    jsc_dispatch_event, jsc_tick_raf, jsc_arena_used
+} from "arca_jsc"
+import { import_html_to_native } from "@/core/html_to_native"
+import { icon_count, icon_file_name, icon_inline_svg } from "@/app/native/pkg/icons"
+import {
+    mode_name, mode_short, mode_ext, mode_renderer_label, lighting_name,
+    format_timecode, starter_source_for_mode
+} from "@/core/scene_doc"
+import { vault_load, vault_save, default_projects_dir, ensure_project_file } from "@/core/vault"
+import {
+    sessions_load, sessions_save_index, session_save_messages, session_load_messages,
+    session_make_title, session_count_for_project
+} from "@/core/sessions"
+import {
+    load_providers, import_providers_from_forge,
+    load_mcp_servers, import_mcp_from_forge,
+    detect_cli_bin, import_acp_from_forge,
+    load_agent_skills, import_arcamotion_skills, import_forge_skills,
+    load_forge_vault_files, forge_home, studio_home
+} from "@/core/config"
+import {
+    acp_harness_count, acp_harness_name, acp_harness_short, acp_harness_bin,
+    effort_label, acp_model_count, acp_model_label, acp_model_id,
+    build_studio_prompt, build_acp_cli_cmd,
+    build_chat_endpoint, build_auth_header, build_chat_payload, extract_sse_delta,
+    extract_acp_event_text, extract_acp_event_tool, extract_quoted_text
+} from "@/core/acp_bridge"
+import { start_motion_render_mp4, export_arca3d_solid, arcamotion_available } from "@/services/media_bridge"
+
+function slot_studio_cell(): i64 { return 91 }
+
+export struct StudioState {
+    win: i64,
+    wv_handle: i64,
+    metal_vp_handle: i64,
+    jsc_vm_handle: i64,
+    using_native_three: bool,
+    last_metal_render_ms: i64,
+    metal_dirty: bool,
+    studio_root: string,
+    project_dir: string,
+    active_project: string,
+
+    // Layout & Modals
+    sidebar_open: bool,
+    sidebar_tab: i64,          // 0=Vault, 1=Presets
+    center_tab: i64,           // 0=Viewport, 1=Code, 2=Logs
+    mode_menu_open: bool,
+    model_picker_open: bool,
+    settings_open: bool,
+    settings_tab: i64,         // 0=Providers, 1=ACP, 2=MCP, 3=Agent Skills, 4=Vault Import
+    sessions_modal_open: bool,
+    sess_filter_project_only: bool,
+    new_file_modal: bool,
+    export_modal: bool,
+    toast_msg: string,
+    toast_until_ms: i64,
+    capture_mode: bool,
+
+    // Controlled Scroll Offsets (fixes unscrollable lists!)
+    vault_scroll_y: f64,
+    presets_scroll_y: f64,
+    chat_scroll_y: f64,
+    code_scroll_y: f64,
+    logs_scroll_y: f64,
+    picker_scroll_y: f64,
+    settings_scroll_y: f64,
+    sessions_scroll_y: f64,
+
+    // Focus & Inputs
+    focus_id: string,
+    vault_search: string,
+    vault_filter_mode: i64,    // 0=All, 1..5=specific Focus Mode
+    model_search: string,
+    chat_input: string,
+    new_file_name: string,
+    new_file_mode: i64,
+    new_project_name: string,
+
+    // Vault items (local + imported ForgeADE 3D/Motion HTML)
+    vault_names: StringVec,
+    vault_modes: StringVec,
+    vault_labels: StringVec,
+    vault_paths: StringVec,
+    active_file_idx: i64,
+    viewing_external_html: bool,
+    active_html_path: string,
+    empty_canvas: bool,
+
+    // Real Multi-Session Project History
+    sess_ids: StringVec,
+    sess_projects: StringVec,
+    sess_modes: StringVec,
+    sess_files: StringVec,
+    sess_titles: StringVec,
+    sess_counts: StringVec,
+    sess_updated: StringVec,
+    active_session_id: string,
+    session_seq: i64,
+
+    // Real Providers (`providers_config.json`)
+    prov_ids: StringVec,
+    prov_names: StringVec,
+    prov_urls: StringVec,
+    prov_keys: StringVec,
+    prov_models: StringVec,
+    prov_enabled: StringVec,
+    active_prov_idx: i64,
+    prov_filter: string,
+
+    // Real ACP CLI detection
+    cli_avail: StringVec,
+    active_acp_model_idx: i64,
+    effort_idx: i64,
+
+    // Real MCP Servers
+    mcp_names: StringVec,
+    mcp_cmds: StringVec,
+    mcp_enabled: StringVec,
+
+    // Real Agent Skills (`SKILL.md`)
+    agent_skill_names: StringVec,
+    agent_skill_sources: StringVec,
+    agent_skill_paths: StringVec,
+
+    // Scene / Viewport state
+    active_mode: i64,
+    viewport_tool: i64,
+    wireframe: bool,
+    particles: bool,
+    terrain: bool,
+    dolly: bool,
+    lighting_idx: i64,
+    sign_text: string,
+    is_playing: bool,
+    time_sec: f64,
+    duration_sec: f64,
+    last_tick_ms: i64,
+    last_mcp_poll_ms: i64,
+    pin_time_sec: f64,
+    pin_label: string,
+
+    // Real Copilot / ACP / HTTP SSE Chat state
+    harness_idx: i64,
+    picker_harness_idx: i64,
+    chat_roles: StringVec,
+    chat_texts: StringVec,
+    chat_tools: StringVec,
+    acp_proc_handle: i64,
+    http_stream_handle: i64,
+    acp_running: bool,
+    acp_streamed_any: bool,
+    acp_start_ms: i64,
+    acp_elapsed_ms: i64,
+    acp_steps: StringVec,
+    acp_reply_buf: string,
+    acp_error: string,
+
+    // Export job state
+    export_proc_handle: i64,
+    export_status: string,
+
+    // System Logs & MCP queue cursor
+    logs: StringVec,
+    mcp_last_line_count: i64
+}
+
+export function studio_init_empty(): StudioState {
+    return StudioState {
+        win: 0,
+        wv_handle: 0,
+        metal_vp_handle: 0,
+        jsc_vm_handle: 0,
+        using_native_three: false,
+        last_metal_render_ms: 0,
+        metal_dirty: false,
+        studio_root: "/Users/hy4-mac-002/hasdev/personal/arca-studio",
+        project_dir: "",
+        active_project: "Untitled Project",
+        sidebar_open: true,
+        sidebar_tab: 0,
+        center_tab: 0,
+        mode_menu_open: false,
+        model_picker_open: false,
+        settings_open: false,
+        settings_tab: 0,
+        sessions_modal_open: false,
+        sess_filter_project_only: true,
+        new_file_modal: false,
+        export_modal: false,
+        toast_msg: "",
+        toast_until_ms: 0,
+        capture_mode: false,
+        vault_scroll_y: 0.0,
+        presets_scroll_y: 0.0,
+        chat_scroll_y: 0.0,
+        code_scroll_y: 0.0,
+        logs_scroll_y: 0.0,
+        picker_scroll_y: 0.0,
+        settings_scroll_y: 0.0,
+        sessions_scroll_y: 0.0,
+        focus_id: "chat",
+        vault_search: "",
+        vault_filter_mode: 0,
+        model_search: "",
+        chat_input: "",
+        new_file_name: "",
+        new_file_mode: 5,
+        new_project_name: "",
+        vault_names: StringVec.new(),
+        vault_modes: StringVec.new(),
+        vault_labels: StringVec.new(),
+        vault_paths: StringVec.new(),
+        active_file_idx: 0,
+        viewing_external_html: false,
+        active_html_path: "",
+        empty_canvas: true,
+        sess_ids: StringVec.new(),
+        sess_projects: StringVec.new(),
+        sess_modes: StringVec.new(),
+        sess_files: StringVec.new(),
+        sess_titles: StringVec.new(),
+        sess_counts: StringVec.new(),
+        sess_updated: StringVec.new(),
+        active_session_id: "",
+        session_seq: 1,
+        prov_ids: StringVec.new(),
+        prov_names: StringVec.new(),
+        prov_urls: StringVec.new(),
+        prov_keys: StringVec.new(),
+        prov_models: StringVec.new(),
+        prov_enabled: StringVec.new(),
+        active_prov_idx: 0,
+        prov_filter: "All",
+        cli_avail: StringVec.new(),
+        active_acp_model_idx: 0,
+        effort_idx: 2,
+        mcp_names: StringVec.new(),
+        mcp_cmds: StringVec.new(),
+        mcp_enabled: StringVec.new(),
+        agent_skill_names: StringVec.new(),
+        agent_skill_sources: StringVec.new(),
+        agent_skill_paths: StringVec.new(),
+        active_mode: 5,
+        viewport_tool: 0,
+        wireframe: false,
+        particles: false,
+        terrain: false,
+        dolly: false,
+        lighting_idx: 0,
+        sign_text: "ARCA HUB",
+        is_playing: false,
+        time_sec: 0.0,
+        duration_sec: 10.0,
+        last_tick_ms: 0,
+        last_mcp_poll_ms: 0,
+        pin_time_sec: 0.0,
+        pin_label: "ARCA HUB",
+        harness_idx: 1,
+        picker_harness_idx: 1,
+        chat_roles: StringVec.new(),
+        chat_texts: StringVec.new(),
+        chat_tools: StringVec.new(),
+        acp_proc_handle: -1,
+        http_stream_handle: -1,
+        acp_running: false,
+        acp_streamed_any: false,
+        acp_start_ms: 0,
+        acp_elapsed_ms: 0,
+        acp_steps: StringVec.new(),
+        acp_reply_buf: "",
+        acp_error: "",
+        export_proc_handle: -1,
+        export_status: "",
+        logs: StringVec.new(),
+        mcp_last_line_count: 0
+    }
+}
+
+export function studio_clamp_scroll(cur: f64, dy: f64): f64 {
+    const max_y = react_scroll_max_y()
+    return clamp_f64(cur - dy, 0.0, if max_y > 0.0 { max_y } else { 0.0 })
+}
+
+export function studio_get(): StudioState {
+    const ptr = rt_slot_get(slot_studio_cell())
+    if (ptr == 0) {
+        let s = studio_init_empty()
+        const cell = BoxCell<StudioState>.new(s)
+        rt_slot_set(slot_studio_cell(), cell.handle)
+        return s
+    }
+    const cell = BoxCell<StudioState> { handle: ptr }
+    return cell.get()
+}
+
+export function studio_save(s: StudioState) needs { Ui } {
+    const ptr = rt_slot_get(slot_studio_cell())
+    if (ptr == 0) {
+        const cell = BoxCell<StudioState>.new(s)
+        rt_slot_set(slot_studio_cell(), cell.handle)
+    } else {
+        const cell = BoxCell<StudioState> { handle: ptr }
+        cell.set(s)
+    }
+    studio_sync_webview_rect(s)
+    react_mark_dirty()
+}
+
+export function studio_log(s: StudioState, msg: string) {
+    s.logs.push(msg)
+}
+
+export function studio_toast(s: StudioState, msg: string): StudioState {
+    s.toast_msg = msg
+    s.toast_until_ms = now_ms() + 2600
+    return s
+}
+
+export function active_file_name(s: StudioState): string {
+    if (s.active_file_idx >= 0 && s.active_file_idx < s.vault_names.len()) {
+        return s.vault_names.get(s.active_file_idx)
+    }
+    return "Untitled.scene"
+}
+
+export function is_cli_available(s: StudioState, h: i64): bool {
+    if (h == 0) { return true }
+    if (h < 0 || h >= s.cli_avail.len()) { return false }
+    return str_eq(s.cli_avail.get(h), "1")
+}
+
+export function active_model_label(s: StudioState): string {
+    if (s.harness_idx == 0) {
+        if (s.active_prov_idx >= 0 && s.active_prov_idx < s.prov_models.len()) {
+            return s.prov_models.get(s.active_prov_idx)
+        }
+        return "No Provider Configured"
+    }
+    return acp_model_label(s.harness_idx, s.active_acp_model_idx)
+}
+
+export function installed_cli_count(s: StudioState): i64 {
+    let cnt: i64 = 0
+    let h: i64 = 1
+    while (h < acp_harness_count()) {
+        if (is_cli_available(s, h)) { cnt = cnt + 1 }
+        h = h + 1
+    }
+    return cnt
+}
+
+export function project_session_count(s: StudioState): i64 {
+    return session_count_for_project(s.sess_projects, s.active_project)
+}
+
+export function unique_provider_names(s: StudioState): StringVec {
+    const out = StringVec.new()
+    let i: i64 = 0
+    while (i < s.prov_names.len()) {
+        const pn = s.prov_names.get(i)
+        let dup = false
+        let j: i64 = 0
+        while (j < out.len()) {
+            if (str_eq(out.get(j), pn)) { dup = true }
+            j = j + 1
+        }
+        if (!dup) { out.push(pn) }
+        i = i + 1
+    }
+    return out
+}
+
+export function provider_model_count(s: StudioState, pname: string): i64 {
+    let c: i64 = 0
+    let i: i64 = 0
+    while (i < s.prov_names.len()) {
+        if (str_eq(s.prov_names.get(i), pname)) { c = c + 1 }
+        i = i + 1
+    }
+    return c
+}
+
+function sync_current_session_meta(s: StudioState) needs { Fs, Env } {
+    if (str_len(s.active_session_id) == 0) { return }
+    const ts = to_string(now_ms())
+    const cnt_s = to_string(s.chat_texts.len())
+    let title = "New Session"
+    let u: i64 = 0
+    while (u < s.chat_roles.len()) {
+        if (str_eq(s.chat_roles.get(u), "user") && str_len(s.chat_texts.get(u)) > 0) {
+            title = session_make_title(s.chat_texts.get(u))
+            u = s.chat_roles.len()
+        } else {
+            u = u + 1
+        }
+    }
+    let found = false
+    let i: i64 = 0
+    while (i < s.sess_ids.len()) {
+        if (str_eq(s.sess_ids.get(i), s.active_session_id)) {
+            s.sess_projects.set(i, s.active_project)
+            s.sess_modes.set(i, to_string(s.active_mode))
+            s.sess_files.set(i, active_file_name(s))
+            s.sess_titles.set(i, title)
+            s.sess_counts.set(i, cnt_s)
+            s.sess_updated.set(i, ts)
+            found = true
+        }
+        i = i + 1
+    }
+    if (!found) {
+        s.sess_ids.push(s.active_session_id)
+        s.sess_projects.push(s.active_project)
+        s.sess_modes.push(to_string(s.active_mode))
+        s.sess_files.push(active_file_name(s))
+        s.sess_titles.push(title)
+        s.sess_counts.push(cnt_s)
+        s.sess_updated.push(ts)
+    }
+    const _ok1 = sessions_save_index(s.sess_ids, s.sess_projects, s.sess_modes, s.sess_files, s.sess_titles, s.sess_counts, s.sess_updated)
+    const _ok2 = session_save_messages(s.active_session_id, s.chat_roles, s.chat_texts, s.chat_tools)
+}
+
+function create_new_session_in(s: StudioState, project: string, file_name: string, mode: i64, empty_c: bool): StudioState needs { Fs, Env } {
+    if (s.chat_texts.len() > 0 && str_len(s.active_session_id) > 0) {
+        sync_current_session_meta(s)
+    }
+    const sid = `sess_${now_ms()}_${s.session_seq}`
+    s.session_seq = s.session_seq + 1
+    s.active_session_id = sid
+    s.active_project = project
+    s.active_mode = mode
+    s.empty_canvas = empty_c
+    s.chat_roles.clear()
+    s.chat_texts.clear()
+    s.chat_tools.clear()
+    s.chat_scroll_y = 0.0
+    s.acp_steps.clear()
+    s.acp_reply_buf = ""
+    s.acp_error = ""
+    s.acp_running = false
+    s.acp_elapsed_ms = 0
+    s.sess_ids.push(sid)
+    s.sess_projects.push(project)
+    s.sess_modes.push(to_string(mode))
+    s.sess_files.push(file_name)
+    s.sess_titles.push("New Session")
+    s.sess_counts.push("0")
+    s.sess_updated.push(to_string(now_ms()))
+    const _ok = sessions_save_index(s.sess_ids, s.sess_projects, s.sess_modes, s.sess_files, s.sess_titles, s.sess_counts, s.sess_updated)
+    return s
+}
+
+function scan_clis_into(s: StudioState) needs { Process } {
+    s.cli_avail.clear()
+    s.cli_avail.push("1")
+    let h: i64 = 1
+    while (h < acp_harness_count()) {
+        const ok = detect_cli_bin(acp_harness_bin(h))
+        s.cli_avail.push(if ok { "1" } else { "0" })
+        h = h + 1
+    }
+}
+
+function merge_forge_vault_into(s: StudioState): i64 needs { Fs, Env, Process } {
+    const fnm = StringVec.new()
+    const fmd = StringVec.new()
+    const flb = StringVec.new()
+    const fpt = StringVec.new()
+    const cnt = load_forge_vault_files(fnm, fmd, flb, fpt)
+    let added: i64 = 0
+    let i: i64 = 0
+    while (i < cnt) {
+        const pth = fpt.get(i)
+        let dup = false
+        let k: i64 = 0
+        while (k < s.vault_paths.len()) {
+            if (str_eq(s.vault_paths.get(k), pth) && str_len(pth) > 0) { dup = true }
+            k = k + 1
+        }
+        if (!dup) {
+            s.vault_names.push(fnm.get(i))
+            s.vault_modes.push(fmd.get(i))
+            s.vault_labels.push(flb.get(i))
+            s.vault_paths.push(pth)
+            added = added + 1
+        }
+        i = i + 1
+    }
+    return added
+}
+
+export function studio_load_icons(win: i64, root: string) needs { Ui, Fs } {
+    const icon_dir = `${root}/app/native/assets/icons`
+    const n = icon_count()
+    let i: i64 = 0
+    while (i < n) {
+        const inline = icon_inline_svg(i)
+        if (str_len(inline) > 0) {
+            const _ok = load_svg_icon_str(win, i, inline)
+        } else {
+            const fname = icon_file_name(i)
+            if (str_len(fname) > 0) {
+                const _ok = load_svg_icon(win, i, `${icon_dir}/${fname}.svg`)
+            }
+        }
+        i = i + 1
+    }
+    const f_sans = `${root}/app/native/assets/fonts/Geist-Regular.ttf`
+    const f_mono = `${root}/app/native/assets/fonts/GeistMono-Regular.ttf`
+    if (fs_exists(f_sans)) { const _ok = register_font(f_sans) }
+    if (fs_exists(f_mono)) { const _ok = register_font(f_mono) }
+}
+
+// --- 100% NATIVE Apple Metal + JavaScriptCore + Three.js r188 (ZERO WKWebView / ZERO WebKit!) ---
+function destroy_native_three_if_open(s: StudioState): StudioState needs { Ui, Clock, Fs, Stdio } {
+    if (s.jsc_vm_handle > 0) {
+        jsc_destroy(JscRuntime { handle: s.jsc_vm_handle })
+        s.jsc_vm_handle = 0
+    }
+    if (s.metal_vp_handle > 0) {
+        viewport_close(NativeViewport { handle: s.metal_vp_handle })
+        s.metal_vp_handle = 0
+    }
+    s.using_native_three = false
+    s.metal_dirty = false
+    return s
+}
+
+function load_native_scene_script(s: StudioState, script_path: string): StudioState needs { Ui, Clock, Fs, Stdio } {
+    if (s.capture_mode) { return s }
+    if (!native_metal_available() || !jsc_available()) {
+        studio_log(s, "[metal] Metal or JavaScriptCore unavailable")
+        return s
+    }
+    if (s.jsc_vm_handle > 0) {
+        jsc_destroy(JscRuntime { handle: s.jsc_vm_handle })
+        s.jsc_vm_handle = 0
+    }
+    const left_w = if s.sidebar_open { 280.0 } else { 0.0 }
+    const right_w = 340.0
+    const top_h = 80.0
+    const bot_h = 74.0
+    const ww = react_win_w()
+    const wh = react_win_h()
+    const cw = if ww - left_w - right_w > 120.0 { ww - left_w - right_w } else { 760.0 }
+    const ch = if wh - top_h - bot_h > 120.0 { wh - top_h - bot_h } else { 706.0 }
+
+    if (s.metal_vp_handle <= 0) {
+        const vp = viewport_attach(s.win, left_w, top_h, cw, ch)
+        if (vp.handle <= 0) {
+            studio_log(s, "[metal] viewport_attach failed (no host NSWindow)")
+            return s
+        }
+        s.metal_vp_handle = vp.handle
+    }
+    const vp = NativeViewport { handle: s.metal_vp_handle }
+    // CRITICAL: clear previous scene's GPU buffers/textures before loading new mesh IDs (fixes stuck scene switching & VRAM leak!)
+    viewport_clear_scene(vp)
+    viewport_set_visible(vp, true)
+    const vm = jsc_create(vp)
+    if (vm.handle <= 0) {
+        studio_log(s, "[metal] jsc_create failed")
+        return s
+    }
+    const _h = jsc_eval(vm, "globalThis.__ARCA_HEADLESS = false;", "arca:headless")
+    const ok_three = jsc_eval_file(vm, `${s.studio_root}/web/native/three.iife.js`)
+    const ok_rend = jsc_eval_file(vm, `${s.studio_root}/web/native/arca-three-renderer.js`)
+    const ok_shim = jsc_eval_file(vm, `${s.studio_root}/web/native/dom_shim.js`)
+    const ok_scene = jsc_eval_file(vm, script_path)
+    if (!ok_three || !ok_rend || !ok_shim || !ok_scene) {
+        studio_log(s, `[metal] err: three=${ok_three} rend=${ok_rend} shim=${ok_shim} scene=${ok_scene}`)
+    }
+    const _rn = jsc_tick_raf(vm, viewport_time_sec() * 1000.0)
+
+    s.jsc_vm_handle = vm.handle
+    s.using_native_three = true
+    s.metal_dirty = true
+    s.is_playing = true
+    s.time_sec = 0.0
+    s.last_tick_ms = now_ms()
+    s.last_metal_render_ms = now_ms()
+    studio_log(s, `[metal] Loaded ${script_path} (vp=${s.metal_vp_handle} vm=${s.jsc_vm_handle} arena=${jsc_arena_used(vm)} B)`)
+    return s
+}
+
+function sync_active_viewport_engine(s: StudioState): StudioState needs { Ui, Clock, Fs, Stdio, Env } {
+    if (s.capture_mode) { return s }
+    if (s.empty_canvas) {
+        return destroy_native_three_if_open(s)
+    }
+    const fname = active_file_name(s)
+    const local_repro = `${s.studio_root}/vault/scenes/${fname}`
+    if (fs_exists(local_repro)) {
+        return load_native_scene_script(s, local_repro)
+    }
+    if (s.viewing_external_html && str_len(s.active_html_path) > 0) {
+        const js_path = import_html_to_native(s.active_html_path)
+        if (str_len(js_path) > 0) {
+            return load_native_scene_script(s, js_path)
+        }
+    }
+    return load_native_scene_script(s, `${s.studio_root}/web/native/studio_three_scene.js`)
+}
+
+export function studio_sync_webview_rect(s: StudioState) needs { Ui } {
+    if (s.win <= 0 || s.metal_vp_handle <= 0) { return }
+    const show = s.center_tab == 0
+        && !s.empty_canvas
+        && s.using_native_three
+        && !s.new_file_modal
+        && !s.export_modal
+        && !s.mode_menu_open
+        && !s.model_picker_open
+        && !s.settings_open
+        && !s.sessions_modal_open
+    viewport_set_visible(NativeViewport { handle: s.metal_vp_handle }, show)
+    if (show) {
+        const left_w = if s.sidebar_open { 280.0 } else { 0.0 }
+        const right_w = 340.0
+        const top_h = 44.0 + 36.0
+        const bot_h = 74.0
+        const ww = react_win_w()
+        const wh = react_win_h()
+        const cw = if ww - left_w - right_w > 120.0 { ww - left_w - right_w } else { 120.0 }
+        const ch = if wh - top_h - bot_h > 120.0 { wh - top_h - bot_h } else { 120.0 }
+        viewport_set_frame(s.win, NativeViewport { handle: s.metal_vp_handle }, left_w, top_h, cw, ch)
+    }
+}
+
+export function studio_eval_js(_js: string) needs { Ui } {
+    // No-op: WKWebView removed completely (100% Native Metal + JSC!)
+}
+
+export function studio_init(win: i64, capture_mode: bool) needs { Ui, Fs, Env, Process } {
+    let s = studio_init_empty()
+    s.win = win
+    s.capture_mode = capture_mode
+    const cwd = current_dir()
+    const env_root = str_trim(env_get("ARCA_STUDIO_ROOT"))
+    if (str_len(env_root) > 0 && fs_exists(`${env_root}/web/viewport_host.html`)) {
+        s.studio_root = env_root
+    } else if (fs_exists(`${cwd}/web/viewport_host.html`)) {
+        s.studio_root = cwd
+    }
+    s.project_dir = `${default_projects_dir()}/UntitledProject`
+    const _mk = fs_mkdir_all(`${s.project_dir}/.arcastudio`)
+
+    studio_load_icons(win, s.studio_root)
+
+    // Load ONLY the reproduced real native ForgeADE Vault scenes (`~/.arca-studio/vault.tsv`)!
+    const _vn = vault_load(s.vault_names, s.vault_modes, s.vault_labels)
+    let vi: i64 = 0
+    while (vi < s.vault_names.len()) {
+        s.vault_paths.push("")
+        vi = vi + 1
+    }
+    const f_added: i64 = 0
+
+    // Load real session history from disk (never mock chat!)
+    const nsess = sessions_load(s.sess_ids, s.sess_projects, s.sess_modes, s.sess_files, s.sess_titles, s.sess_counts, s.sess_updated)
+    if (nsess > 0) {
+        const last = nsess - 1
+        s.active_session_id = s.sess_ids.get(last)
+        s.active_project = s.sess_projects.get(last)
+        const lm = parse_i64(s.sess_modes.get(last))
+        s.active_mode = if lm >= 1 && lm <= 5 { lm } else { 5 }
+        const _mc = session_load_messages(s.active_session_id, s.chat_roles, s.chat_texts, s.chat_tools)
+    } else {
+        s = create_new_session_in(s, "Untitled Project", "Level_01.scene", 5, true)
+    }
+
+    // Load REAL Providers, MCP Servers, Agent Skills, and live ACP CLI detection
+    const np = load_providers(s.prov_ids, s.prov_names, s.prov_urls, s.prov_keys, s.prov_models, s.prov_enabled)
+    const nm = load_mcp_servers(s.mcp_names, s.mcp_cmds, s.mcp_enabled)
+    const ns = load_agent_skills(s.agent_skill_names, s.agent_skill_sources, s.agent_skill_paths)
+    scan_clis_into(s)
+
+    if (is_cli_available(s, 1)) {
+        s.harness_idx = 1; s.picker_harness_idx = 1
+    } else if (np > 0) {
+        s.harness_idx = 0; s.picker_harness_idx = 0
+    } else {
+        let h: i64 = 2
+        let found = false
+        while (h < acp_harness_count() && !found) {
+            if (is_cli_available(s, h)) { s.harness_idx = h; s.picker_harness_idx = h; found = true }
+            h = h + 1
+        }
+    }
+
+    studio_log(s, "[init] Arca Studio v1.2 (Native Three.js Metal + Zero-WebKit Idle)")
+    studio_log(s, `[config] ${np} internal models · ${installed_cli_count(s)} ACP CLIs · ${nm} MCP · ${ns} Agent Skills`)
+    studio_log(s, `[vault] ${s.vault_names.len()} items (${f_added} ForgeADE) · ${s.sess_ids.len()} saved sessions`)
+
+    const now = now_ms()
+    s.last_tick_ms = now
+    s.last_mcp_poll_ms = now
+
+    // DO NOT eagerly spawn WKWebView on boot! (0 MB WebKit on Empty Canvas & Native Three.js!)
+    studio_save(s)
+}
+
+export function studio_setup_capture(scene: string) needs { Ui, Fs, Env } {
+    const s = studio_get()
+    if (str_eq(scene, "presets") || str_eq(scene, "skills")) {
+        s.sidebar_tab = 1
+    } else if (str_eq(scene, "filtered-mode")) {
+        s.vault_filter_mode = 1
+        s.active_mode = 1
+    } else if (str_eq(scene, "sessions")) {
+        s.sessions_modal_open = true
+    } else if (str_eq(scene, "model-picker")) {
+        s.model_picker_open = true
+        s.picker_harness_idx = if is_cli_available(s, 1) { 1 } else { 0 }
+    } else if (str_eq(scene, "model-picker-internal")) {
+        s.model_picker_open = true
+        s.picker_harness_idx = 0
+    } else if (str_eq(scene, "settings-providers")) {
+        s.settings_open = true; s.settings_tab = 0
+    } else if (str_eq(scene, "settings-skills")) {
+        s.settings_open = true; s.settings_tab = 3
+    } else if (str_eq(scene, "settings-vault")) {
+        s.settings_open = true; s.settings_tab = 4
+    }
+    studio_save(s)
+}
+
+// --- Window Fullscreen Action ---
+export function act_toggle_fullscreen() needs { Ui } {
+    const s = studio_get()
+    if (s.win > 0) {
+        window_toggle_fullscreen(s.win)
+    }
+}
+
+// --- Session Management Actions ---
+export function act_new_session() needs { Ui, Fs, Env, Clock, Stdio } {
+    let s = studio_get()
+    s = create_new_session_in(s, s.active_project, active_file_name(s), s.active_mode, true)
+    s.sessions_modal_open = false
+    s = sync_active_viewport_engine(s)
+    s = studio_toast(s, "New session (empty canvas)")
+    studio_log(s, `[session] Created ${s.active_session_id} in "${s.active_project}"`)
+    studio_save(s)
+}
+
+export function act_open_session(idx: i64) needs { Ui, Fs, Env } {
+    let s = studio_get()
+    if (idx < 0 || idx >= s.sess_ids.len()) { return }
+    if (s.chat_texts.len() > 0 && str_len(s.active_session_id) > 0) {
+        sync_current_session_meta(s)
+    }
+    const sid = s.sess_ids.get(idx)
+    s.active_session_id = sid
+    s.active_project = s.sess_projects.get(idx)
+    const m = parse_i64(s.sess_modes.get(idx))
+    s.active_mode = if m >= 1 && m <= 5 { m } else { 5 }
+    const _mc = session_load_messages(sid, s.chat_roles, s.chat_texts, s.chat_tools)
+    s.chat_scroll_y = 0.0
+    s.acp_error = ""
+    s.acp_steps.clear()
+    s.sessions_modal_open = false
+    s = studio_toast(s, `Loaded: ${s.sess_titles.get(idx)}`)
+    studio_log(s, `[session] Opened ${sid} (${s.chat_texts.len()} msgs)`)
+    studio_save(s)
+}
+
+export function act_delete_session(idx: i64) needs { Ui, Fs, Env } {
+    let s = studio_get()
+    if (idx < 0 || idx >= s.sess_ids.len()) { return }
+    const del_id = s.sess_ids.get(idx)
+    const n_ids = StringVec.new()
+    const n_prj = StringVec.new()
+    const n_mod = StringVec.new()
+    const n_fil = StringVec.new()
+    const n_tit = StringVec.new()
+    const n_cnt = StringVec.new()
+    const n_upd = StringVec.new()
+    let i: i64 = 0
+    while (i < s.sess_ids.len()) {
+        if (i != idx) {
+            n_ids.push(s.sess_ids.get(i))
+            n_prj.push(s.sess_projects.get(i))
+            n_mod.push(s.sess_modes.get(i))
+            n_fil.push(s.sess_files.get(i))
+            n_tit.push(s.sess_titles.get(i))
+            n_cnt.push(s.sess_counts.get(i))
+            n_upd.push(s.sess_updated.get(i))
+        }
+        i = i + 1
+    }
+    s.sess_ids = n_ids; s.sess_projects = n_prj; s.sess_modes = n_mod
+    s.sess_files = n_fil; s.sess_titles = n_tit; s.sess_counts = n_cnt; s.sess_updated = n_upd
+    const _ok = sessions_save_index(s.sess_ids, s.sess_projects, s.sess_modes, s.sess_files, s.sess_titles, s.sess_counts, s.sess_updated)
+    if (str_eq(s.active_session_id, del_id)) {
+        s = create_new_session_in(s, s.active_project, active_file_name(s), s.active_mode, true)
+    }
+    s = studio_toast(s, "Session removed")
+    studio_save(s)
+}
+
+// --- Modal / Picker / Settings Helpers ---
+export function studio_open_model_picker() needs { Ui } {
+    const s = studio_get()
+    s.model_picker_open = true
+    s.picker_harness_idx = s.harness_idx
+    s.model_search = ""
+    s.picker_scroll_y = 0.0
+    s.mode_menu_open = false
+    s.settings_open = false
+    s.sessions_modal_open = false
+    s.focus_id = "model_search"
+    studio_save(s)
+}
+
+export function studio_open_settings(tab: i64) needs { Ui } {
+    const s = studio_get()
+    s.settings_open = true
+    s.settings_tab = tab
+    s.settings_scroll_y = 0.0
+    s.model_picker_open = false
+    s.mode_menu_open = false
+    s.sessions_modal_open = false
+    s.new_file_modal = false
+    s.export_modal = false
+    studio_save(s)
+}
+
+export function studio_open_sessions() needs { Ui } {
+    const s = studio_get()
+    s.sessions_modal_open = true
+    s.sessions_scroll_y = 0.0
+    s.model_picker_open = false
+    s.settings_open = false
+    s.mode_menu_open = false
+    studio_save(s)
+}
+
+export function studio_select_acp_model(h: i64, midx: i64) needs { Ui } {
+    let s = studio_get()
+    s.harness_idx = h
+    s.picker_harness_idx = h
+    s.active_acp_model_idx = midx
+    s.model_picker_open = false
+    s = studio_toast(s, `Model: ${acp_model_label(h, midx)}`)
+    studio_save(s)
+}
+
+export function studio_select_internal_model(pidx: i64) needs { Ui } {
+    let s = studio_get()
+    if (pidx < 0 || pidx >= s.prov_models.len()) { return }
+    s.harness_idx = 0
+    s.picker_harness_idx = 0
+    s.active_prov_idx = pidx
+    s.model_picker_open = false
+    s = studio_toast(s, `Model: ${s.prov_models.get(pidx)}`)
+    studio_save(s)
+}
+
+export function studio_set_effort(eff: i64) needs { Ui } {
+    const s = studio_get()
+    s.effort_idx = if eff < 0 { 0 } else { if eff > 3 { 3 } else { eff } }
+    studio_save(s)
+}
+
+// --- One-Click Imports ---
+export function act_import_forge_providers() needs { Ui, Fs, Env } {
+    let s = studio_get()
+    if (import_providers_from_forge()) {
+        const np = load_providers(s.prov_ids, s.prov_names, s.prov_urls, s.prov_keys, s.prov_models, s.prov_enabled)
+        s.active_prov_idx = 0; s.prov_filter = "All"
+        s = studio_toast(s, `Imported ${np} provider models`)
+    } else {
+        s = studio_toast(s, "providers_config.json not found")
+    }
+    studio_save(s)
+}
+
+export function act_import_forge_acp() needs { Ui, Fs, Env, Process } {
+    let s = studio_get()
+    const ok = import_acp_from_forge()
+    scan_clis_into(s)
+    s = studio_toast(s, if ok { `Imported ACP (${installed_cli_count(s)} CLIs)` } else { `Scanned ${installed_cli_count(s)} CLIs` })
+    studio_save(s)
+}
+
+export function act_rescan_clis() needs { Ui, Process } {
+    let s = studio_get()
+    scan_clis_into(s)
+    s = studio_toast(s, `Detected ${installed_cli_count(s)} ACP CLIs`)
+    studio_save(s)
+}
+
+export function act_import_forge_mcp() needs { Ui, Fs, Env } {
+    let s = studio_get()
+    if (import_mcp_from_forge()) {
+        const nm = load_mcp_servers(s.mcp_names, s.mcp_cmds, s.mcp_enabled)
+        s = studio_toast(s, `Imported ${nm} MCP servers`)
+    } else {
+        s = studio_toast(s, "mcp_servers.json not found")
+    }
+    studio_save(s)
+}
+
+export function act_import_arcamotion_skills() needs { Ui, Fs, Env, Process } {
+    let s = studio_get()
+    const _c = import_arcamotion_skills()
+    const ns = load_agent_skills(s.agent_skill_names, s.agent_skill_sources, s.agent_skill_paths)
+    s = studio_toast(s, `ArcaMotion skills synced (${ns} total)`)
+    studio_save(s)
+}
+
+export function act_import_forge_skills() needs { Ui, Fs, Env, Process } {
+    let s = studio_get()
+    const _c = import_forge_skills()
+    const ns = load_agent_skills(s.agent_skill_names, s.agent_skill_sources, s.agent_skill_paths)
+    s = studio_toast(s, `ForgeADE skills synced (${ns} total)`)
+    studio_save(s)
+}
+
+export function act_import_forge_vault() needs { Ui, Fs, Env, Process } {
+    let s = studio_get()
+    const added = merge_forge_vault_into(s)
+    s = studio_toast(s, if added > 0 { `Imported ${added} Vault HTML files` } else { "ForgeADE Vault already synced" })
+    studio_save(s)
+}
+
+// --- Viewport / Mode Filter / Vault Actions ---
+export function studio_return_to_host() needs { Ui, Fs, Clock, Stdio, Env } {
+    let s = studio_get()
+    s.viewing_external_html = false
+    s.active_html_path = ""
+    s = sync_active_viewport_engine(s)
+    studio_save(s)
+}
+
+export function act_select_mode(m: i64) needs { Ui, Fs, Clock, Stdio, Env } {
+    let s = studio_get()
+    s.active_mode = m
+    s.vault_filter_mode = m
+    s.vault_scroll_y = 0.0
+    s.mode_menu_open = false
+    if (s.viewing_external_html) {
+        s.viewing_external_html = false
+        s.active_html_path = ""
+    }
+    if (!s.empty_canvas) {
+        s = sync_active_viewport_engine(s)
+    }
+    studio_log(s, `[mode] Switched & filtered Vault -> ${mode_name(m)}`)
+    studio_save(s)
+}
+
+export function act_clear_vault_mode_filter() needs { Ui } {
+    const s = studio_get()
+    s.vault_filter_mode = 0
+    s.vault_scroll_y = 0.0
+    studio_save(s)
+}
+
+export function act_select_vault_file(idx: i64) needs { Ui, Fs, Clock, Stdio, Env } {
+    let s = studio_get()
+    if (idx < 0 || idx >= s.vault_names.len()) { return }
+    s.active_file_idx = idx
+    s.center_tab = 0
+    const m = parse_i64(s.vault_modes.get(idx))
+    s.active_mode = if m >= 1 && m <= 5 { m } else { 5 }
+
+    const ext_path = if idx < s.vault_paths.len() { s.vault_paths.get(idx) } else { "" }
+    if (str_len(ext_path) > 0 && fs_exists(ext_path)) {
+        s.viewing_external_html = true
+        s.active_html_path = ext_path
+        s.empty_canvas = false
+        s = sync_active_viewport_engine(s)
+        s = studio_toast(s, `Imported Native Metal: ${s.vault_names.get(idx)}`)
+    } else {
+        s.viewing_external_html = false
+        s.active_html_path = ""
+        s.empty_canvas = false
+        const _pf = ensure_project_file(s.project_dir, s.vault_names.get(idx), s.active_mode, s.sign_text)
+        s = sync_active_viewport_engine(s)
+        s = studio_toast(s, `Native Metal: ${s.vault_names.get(idx)}`)
+    }
+    studio_save(s)
+}
+
+/// Creating a New Project / File starts with a clean EMPTY CANVAS (0 MB WebKit, 0 MB WebGL!)
+export function act_create_vault_file() needs { Ui, Fs, Env, Clock, Stdio } {
+    let s = studio_get()
+    const m = s.new_file_mode
+    const raw = str_trim(s.new_file_name)
+    const fname = if str_len(raw) > 0 { raw } else { `Project_${s.vault_names.len() + 1}${mode_ext(m)}` }
+    const pname = if str_len(str_trim(s.new_project_name)) > 0 { str_trim(s.new_project_name) } else { fname }
+    s.vault_names.push(fname)
+    s.vault_modes.push(to_string(m))
+    s.vault_labels.push(mode_short(m))
+    s.vault_paths.push("")
+    const _ok = vault_save(s.vault_names, s.vault_modes, s.vault_labels)
+    s.active_file_idx = s.vault_names.len() - 1
+    s.active_mode = m
+    s.active_project = pname
+    s.viewing_external_html = false
+    s.active_html_path = ""
+    s.empty_canvas = true
+    s.is_playing = false
+    s.time_sec = 0.0
+    s.new_file_name = ""
+    s.new_project_name = ""
+    s.new_file_modal = false
+    s = create_new_session_in(s, pname, fname, m, true)
+    s = sync_active_viewport_engine(s)
+    s = studio_toast(s, `New project: ${pname} (empty canvas)`)
+    studio_log(s, `[project] Created "${pname}" (${fname}) with empty canvas`)
+    studio_save(s)
+}
+
+export function act_toggle_playback() needs { Ui, Clock, Fs, Stdio, Env } {
+    let s = studio_get()
+    if (s.empty_canvas) {
+        s.empty_canvas = false
+        s = sync_active_viewport_engine(s)
+    }
+    s.is_playing = !s.is_playing
+    s.last_tick_ms = now_ms()
+    s.metal_dirty = true
+    studio_eval_js(`window.arcaStudio && window.arcaStudio.setPlaying(${if s.is_playing { "true" } else { "false" }});`)
+    studio_save(s)
+}
+
+export function act_seek(sec: f64) needs { Ui } {
+    const s = studio_get()
+    s.time_sec = clamp_f64(sec, 0.0, s.duration_sec)
+    studio_eval_js(`window.arcaStudio && window.arcaStudio.setTime(${s.time_sec});`)
+    studio_save(s)
+}
+
+export function act_toggle_wireframe() needs { Ui } {
+    const s = studio_get()
+    s.wireframe = !s.wireframe
+    if (s.jsc_vm_handle > 0) {
+        const _ok = jsc_eval(JscRuntime { handle: s.jsc_vm_handle }, `globalThis.__arcaStudio && globalThis.__arcaStudio.setWireframe(${if s.wireframe { "true" } else { "false" }});`, "arca:wire")
+        s.metal_dirty = true
+    } else {
+        studio_eval_js("window.arcaStudio && window.arcaStudio.toggleWireframe();")
+    }
+    studio_save(s)
+}
+
+export function act_toggle_particles() needs { Ui } {
+    const s = studio_get()
+    s.particles = !s.particles
+    studio_eval_js("window.arcaStudio && window.arcaStudio.toggleParticles();")
+    studio_save(s)
+}
+
+export function act_cycle_lighting() needs { Ui } {
+    const s = studio_get()
+    s.lighting_idx = (s.lighting_idx + 1) % 3
+    if (s.jsc_vm_handle > 0) {
+        const _ok = jsc_eval(JscRuntime { handle: s.jsc_vm_handle }, `globalThis.__arcaStudio && globalThis.__arcaStudio.setLighting(${s.lighting_idx});`, "arca:light")
+        s.metal_dirty = true
+    } else {
+        studio_eval_js("window.arcaStudio && window.arcaStudio.cycleLighting();")
+    }
+    studio_save(s)
+}
+
+export function act_set_tool(tool: i64) needs { Ui } {
+    const s = studio_get()
+    s.viewport_tool = tool
+    studio_eval_js(`window.arcaStudio && window.arcaStudio.setTool('${if tool == 0 { "orbit" } else { "annotate" }}');`)
+    studio_save(s)
+}
+
+function append_or_update_agent_reply(s: StudioState, text: string) {
+    const n = s.chat_roles.len()
+    if (n > 0 && str_eq(s.chat_roles.get(n - 1), "agent")) {
+        s.chat_texts.set(n - 1, text)
+    } else {
+        s.chat_roles.push("agent")
+        s.chat_texts.push(text)
+        s.chat_tools.push(active_model_label(s))
+    }
+}
+
+export function act_dispatch_prompt(prompt: string) needs { Ui, Process, Fs, Net, Env, Clock, Stdio } {
+    const p = str_trim(prompt)
+    if (str_len(p) == 0) { return }
+    let s = studio_get()
+
+    if (s.acp_proc_handle >= 0) { proc_stream_close(s.acp_proc_handle); s.acp_proc_handle = -1 }
+    if (s.http_stream_handle >= 0) { http_stream_close(s.http_stream_handle); s.http_stream_handle = -1 }
+
+    // Exit empty canvas when user explicitly invokes a preset/prompt
+    if (s.empty_canvas) {
+        s.empty_canvas = false
+        s = sync_active_viewport_engine(s)
+    }
+
+    s.chat_input = ""
+    s.acp_error = ""
+    s.acp_reply_buf = ""
+    s.acp_streamed_any = false
+    s.acp_elapsed_ms = 0
+    s.acp_steps.clear()
+    s.chat_roles.push("user")
+    s.chat_texts.push(p)
+    s.chat_tools.push("")
+    sync_current_session_meta(s)
+
+    const q = extract_quoted_text(p)
+    if (str_len(q) > 0) {
+        s.sign_text = q; s.pin_label = q
+        studio_eval_js(`window.arcaStudio && window.arcaStudio.setSignText('${q}');`)
+    }
+
+    const full_prompt = build_studio_prompt(
+        p, active_file_name(s), mode_short(s.active_mode),
+        format_timecode(s.time_sec), s.sign_text,
+        lighting_name(s.lighting_idx), s.wireframe, s.particles
+    )
+    s.acp_start_ms = now_ms()
+
+    if (s.harness_idx == 0) {
+        if (s.active_prov_idx < 0 || s.active_prov_idx >= s.prov_models.len()) {
+            s.acp_running = false
+            s.acp_error = "No internal provider configured. Open Settings -> Providers."
+            studio_save(s); return
+        }
+        const ep = build_chat_endpoint(s.prov_urls.get(s.active_prov_idx))
+        const auth = build_auth_header(s.prov_keys.get(s.active_prov_idx))
+        const pmod = s.prov_models.get(s.active_prov_idx)
+        const pnam = s.prov_names.get(s.active_prov_idx)
+        const sys_p = `You are Arca Studio Copilot. Project: ${s.active_project}, file: ${active_file_name(s)} (${mode_short(s.active_mode)}), ${s.agent_skill_names.len()} agent skills loaded.`
+        const body = build_chat_payload(pmod, sys_p, s.chat_roles, s.chat_texts)
+        const hh = http_stream_open(ep, auth, body)
+        if (hh >= 0) {
+            s.http_stream_handle = hh
+            s.acp_running = true
+            s.acp_steps.push(`SSE -> ${pnam} / ${pmod}`)
+            studio_save(s); return
+        }
+        s.acp_running = false
+        s.acp_error = `Failed to open HTTP SSE stream to ${ep}.`
+        studio_save(s); return
+    }
+
+    const bin = acp_harness_bin(s.harness_idx)
+    if (!is_cli_available(s, s.harness_idx)) {
+        s.acp_running = false
+        s.acp_error = `CLI "${bin}" is not installed on PATH.`
+        studio_save(s); return
+    }
+    const mid = acp_model_id(s.harness_idx, s.active_acp_model_idx)
+    const cli_cmd = build_acp_cli_cmd(s.harness_idx, full_prompt, mid, s.effort_idx)
+    const h = proc_stream_open(s.project_dir, cli_cmd)
+    if (h >= 0) {
+        s.acp_proc_handle = h
+        s.acp_running = true
+        s.acp_steps.push(`${acp_harness_short(s.harness_idx)} -> ${mid} (${effort_label(s.effort_idx)})`)
+        studio_save(s); return
+    }
+
+    s.acp_running = false
+    s.acp_error = `Failed to launch ACP CLI "${bin}".`
+    studio_save(s)
+}
+
+export function act_run_export(kind: i64) needs { Ui, Fs, Process, Stdio } {
+    let s = studio_get()
+    s.export_modal = false
+    const out_dir = `${s.project_dir}/exports`
+    const _mk = fs_mkdir_all(out_dir)
+    if (kind == 0) {
+        const bytes = export_arca3d_solid(0, 2, `${out_dir}/arca_studio_solid.glb`)
+        s = studio_toast(s, `Exported .GLB (${bytes} B)`)
+    } else if (kind == 1) {
+        const bytes = export_arca3d_solid(0, 1, `${out_dir}/arca_studio_solid.stl`)
+        s = studio_toast(s, `Exported .STL (${bytes} B)`)
+    } else if (kind == 2) {
+        const html_p = if s.viewing_external_html && str_len(s.active_html_path) > 0 { s.active_html_path } else { ensure_project_file(s.project_dir, "Intro_Promo.html", 2, s.sign_text) }
+        if (arcamotion_available()) {
+            s.export_proc_handle = start_motion_render_mp4(html_p, `${out_dir}/arca_motion_1080p60.mp4`, out_dir)
+            s.export_status = "Rendering MP4..."
+            s = studio_toast(s, "ArcaMotion rendering MP4...")
+        } else {
+            s = studio_toast(s, "ArcaMotion binary not found")
+        }
+    } else {
+        const p = `${out_dir}/${active_file_name(s)}`
+        const _ok = fs_write(p, starter_source_for_mode(s.active_mode, active_file_name(s), s.sign_text, s.particles, s.terrain))
+        s = studio_toast(s, `Saved source -> ${p}`)
+    }
+    studio_save(s)
+}
+
+export function studio_on_tick(_win: i64): bool needs { Ui, Fs, Process, Stdio, Net, Env, Clock } {
+    let s = studio_get()
+    let dirty = false
+    const tnow = now_ms()
+
+    // 0. Native Three.js (JavaScriptCore + Apple Metal) event & demand-driven render loop!
+    if (s.using_native_three && s.metal_vp_handle > 0 && s.jsc_vm_handle > 0) {
+        const vp = NativeViewport { handle: s.metal_vp_handle }
+        const vm = JscRuntime { handle: s.jsc_vm_handle }
+        let eg: i64 = 0
+        while (eg < 64) {
+            const ev = viewport_poll_raw_event(vp)
+            if (ev == 0) {
+                eg = 64
+            } else {
+                jsc_dispatch_event(vm, ev, viewport_ev_code(vp), viewport_ev_x(vp), viewport_ev_y(vp))
+                s.metal_dirty = true
+                eg = eg + 1
+            }
+        }
+        const need_frame = s.metal_dirty || (s.is_playing && (tnow - s.last_metal_render_ms) >= 32)
+        if (need_frame && s.center_tab == 0 && !s.model_picker_open && !s.settings_open && !s.sessions_modal_open && !s.new_file_modal && !s.export_modal) {
+            s.metal_dirty = false
+            s.last_metal_render_ms = tnow
+            const _ran = jsc_tick_raf(vm, viewport_time_sec() * 1000.0)
+            // Persist metal_dirty/last_metal_render_ms without forcing a UI repaint!
+            const ptr = rt_slot_get(slot_studio_cell())
+            if (ptr != 0) {
+                const cell = BoxCell<StudioState> { handle: ptr }
+                cell.set(s)
+            }
+        }
+    }
+
+    if (s.toast_until_ms > 0 && tnow > s.toast_until_ms) {
+        s.toast_msg = ""; s.toast_until_ms = 0; dirty = true
+    }
+
+    // 1. Native Metal mode (zero WKWebView polling!)
+
+    // 2. Throttled MCP queue polling (every 500ms instead of 30x/sec -> cuts CPU/allocations!)
+    if (!s.capture_mode && str_len(s.project_dir) > 0 && (tnow - s.last_mcp_poll_ms) >= 500) {
+        s.last_mcp_poll_ms = tnow
+        const qpath = `${s.project_dir}/.arcastudio/commands.jsonl`
+        if (fs_exists(qpath)) {
+            const raw = fs_read(qpath)
+            const cnt = str_split_count(raw, "\n")
+            while (s.mcp_last_line_count < cnt) {
+                const line = str_trim(str_split(raw, "\n", s.mcp_last_line_count))
+                s.mcp_last_line_count = s.mcp_last_line_count + 1
+                if (str_len(line) > 0) {
+                    const cmd = str_trim(json_get(line, "cmd"))
+                    if (str_eq(cmd, "set_sign_text")) {
+                        const txt = str_trim(json_get(line, "text"))
+                        s.sign_text = txt; s.pin_label = txt
+                        studio_eval_js(`window.arcaStudio && window.arcaStudio.setSignText('${txt}');`)
+                        dirty = true
+                    } else if (str_eq(cmd, "set_mode")) {
+                        const m = parse_i64(json_get(line, "mode"))
+                        if (m >= 1 && m <= 5) {
+                            s.active_mode = m; s.vault_filter_mode = m
+                            studio_eval_js(`window.arcaStudio && window.arcaStudio.setMode(${m});`)
+                            dirty = true
+                        }
+                    } else if (str_eq(cmd, "log")) {
+                        studio_log(s, str_trim(json_get(line, "msg"))); dirty = true
+                    }
+                }
+            }
+        }
+    }
+
+    // 3a. HTTP SSE stream
+    if (s.http_stream_handle >= 0) {
+        let g: i64 = 0
+        while (http_stream_has_line(s.http_stream_handle) && g < 32) {
+            const delta = extract_sse_delta(http_stream_poll_line(s.http_stream_handle))
+            if (str_len(delta) > 0) {
+                s.acp_streamed_any = true
+                s.acp_reply_buf = s.acp_reply_buf + delta
+                append_or_update_agent_reply(s, s.acp_reply_buf)
+                dirty = true
+            }
+            g = g + 1
+        }
+        const st = http_stream_status(s.http_stream_handle)
+        if (st != 0) {
+            const err = str_trim(http_stream_error(s.http_stream_handle))
+            http_stream_close(s.http_stream_handle); s.http_stream_handle = -1
+            s.acp_running = false; s.acp_elapsed_ms = tnow - s.acp_start_ms
+            if (st < 0 || (str_len(err) > 0 && !s.acp_streamed_any)) {
+                s.acp_error = if str_len(err) > 0 { err } else { `HTTP SSE failed (status=${st})` }
+            } else if (!s.acp_streamed_any) {
+                s.acp_error = "Provider returned an empty response."
+            }
+            sync_current_session_meta(s)
+            dirty = true
+        }
+    }
+
+    // 3b. ACP CLI stream
+    if (s.acp_proc_handle >= 0) {
+        let g: i64 = 0
+        while (proc_stream_has_line(s.acp_proc_handle) && g < 32) {
+            const line = proc_stream_poll_line(s.acp_proc_handle)
+            const tn = extract_acp_event_tool(line)
+            if (str_len(tn) > 0) { s.acp_steps.push(`Tool: ${tn}`); dirty = true }
+            const tx = extract_acp_event_text(s.harness_idx, line, s.acp_streamed_any)
+            if (str_len(tx) > 0) {
+                s.acp_streamed_any = true
+                s.acp_reply_buf = s.acp_reply_buf + tx
+                append_or_update_agent_reply(s, s.acp_reply_buf)
+                dirty = true
+            }
+            g = g + 1
+        }
+        const st = proc_stream_status(s.acp_proc_handle)
+        if (st != 0) {
+            proc_stream_close(s.acp_proc_handle); s.acp_proc_handle = -1
+            s.acp_running = false; s.acp_elapsed_ms = tnow - s.acp_start_ms
+            if (st < 0 || (!s.acp_streamed_any && st != 1)) {
+                s.acp_error = `ACP CLI "${acp_harness_bin(s.harness_idx)}" exited with status ${st}.`
+            } else if (!s.acp_streamed_any) {
+                s.acp_error = `ACP CLI "${acp_harness_bin(s.harness_idx)}" returned no output.`
+            }
+            sync_current_session_meta(s)
+            dirty = true
+        }
+    }
+
+    // 4. ArcaMotion export polling
+    if (s.export_proc_handle >= 0) {
+        while (proc_stream_has_line(s.export_proc_handle)) {
+            const line = str_trim(proc_stream_poll_line(s.export_proc_handle))
+            if (str_len(line) > 0) { studio_log(s, `[arcamotion] ${line}`); dirty = true }
+        }
+        const st = proc_stream_status(s.export_proc_handle)
+        if (st != 0) {
+            proc_stream_close(s.export_proc_handle); s.export_proc_handle = -1
+            s.export_status = ""
+            s = studio_toast(s, if st == 1 { "MP4 Export Complete!" } else { "MP4 Export finished" })
+            dirty = true
+        }
+    }
+
+    // 5. Throttled timeline clock (0 UI re-renders when paused!)
+    if (s.is_playing && !s.capture_mode) {
+        const dt_ms = tnow - s.last_tick_ms
+        if (dt_ms >= 120) {
+            s.last_tick_ms = tnow
+            s.time_sec = s.time_sec + (to_f64(dt_ms) / 1000.0)
+            if (s.time_sec > s.duration_sec) { s.time_sec = 0.0 }
+            dirty = true
+        }
+    }
+
+    if (dirty) { studio_save(s) }
+    return s.is_playing || s.metal_dirty || s.acp_running || s.export_proc_handle >= 0 || s.toast_until_ms > 0
+}

@@ -1,0 +1,28 @@
+/// Arca Studio v1.2 Root Component (`<App />`).
+/// 4-Panel Linear/Raycast-inspired Native Metal Desktop Studio.
+
+import { Element } from "react"
+import { Col, Row } from "ui"
+import { TopBar } from "./components/TopBar"
+import { LeftSidebar } from "./components/LeftSidebar"
+import { CenterStage } from "./components/CenterStage"
+import { TimelineBar } from "./components/TimelineBar"
+import { CopilotPanel } from "./components/CopilotPanel"
+import { StudioOverlays } from "./components/Modals"
+
+export function App(): Element {
+    return (
+        <Col className="w-full h-full relative bg-base overflow-hidden">
+            <TopBar />
+            <Row className="w-full flex-1 overflow-hidden">
+                <LeftSidebar />
+                <Col className="flex-1 h-full overflow-hidden">
+                    <CenterStage />
+                    <TimelineBar />
+                </Col>
+                <CopilotPanel />
+            </Row>
+            <StudioOverlays />
+        </Col>
+    )
+}

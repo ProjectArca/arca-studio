@@ -1,0 +1,19 @@
+/// Standalone Stdio Model Context Protocol Server for Arca Studio (`arca-studio-mcp`).
+
+import { read_stdin_line, write_stdout_line } from "native"
+import { current_dir, get as env_get } from "std/env"
+import { len as str_len, trim as str_trim } from "std/string"
+import { dispatch } from "@/core/studio_mcp"
+
+function main() needs { Stdio, Fs, Env, Process } {
+    let ws = str_trim(env_get("ARCA_STUDIO_WORKSPACE"))
+    if (str_len(ws) == 0) { ws = current_dir() }
+    while true {
+        const line = read_stdin_line()
+        if (str_len(line) == 0) { return }
+        const resp = dispatch(line, ws)
+        if (str_len(resp) > 0) {
+            const _ok = write_stdout_line(resp)
+        }
+    }
+}

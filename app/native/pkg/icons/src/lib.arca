@@ -1,0 +1,100 @@
+/// Arca Studio Vector Icon Registry (Tabler SVGs loaded into Retina 2x Metal atlas, `caps = []`).
+
+import { eq as str_eq } from "std/string"
+
+export function icon_panel_left(): i64 { return 0 }
+export function icon_gamepad(): i64 { return 1 }
+export function icon_palette(): i64 { return 2 }
+export function icon_movie(): i64 { return 3 }
+export function icon_box(): i64 { return 4 }
+export function icon_code(): i64 { return 5 }
+export function icon_folders(): i64 { return 6 }
+export function icon_sparkles(): i64 { return 7 }
+export function icon_search(): i64 { return 8 }
+export function icon_plus(): i64 { return 9 }
+export function icon_play(): i64 { return 10 }
+export function icon_pause(): i64 { return 11 }
+export function icon_skip_back(): i64 { return 12 }
+export function icon_skip_fwd(): i64 { return 13 }
+export function icon_download(): i64 { return 14 }
+export function icon_move(): i64 { return 15 }
+export function icon_pin_plus(): i64 { return 16 }
+export function icon_focus(): i64 { return 17 }
+export function icon_sun(): i64 { return 18 }
+export function icon_plug(): i64 { return 19 }
+export function icon_cpu(): i64 { return 20 }
+export function icon_file_code(): i64 { return 21 }
+export function icon_edit(): i64 { return 22 }
+export function icon_check_circle(): i64 { return 23 }
+export function icon_paperclip(): i64 { return 24 }
+export function icon_arrow_up(): i64 { return 25 }
+export function icon_copy(): i64 { return 26 }
+export function icon_terminal(): i64 { return 27 }
+export function icon_pin(): i64 { return 28 }
+export function icon_x(): i64 { return 29 }
+export function icon_chevron_down(): i64 { return 30 }
+export function icon_chevron_right(): i64 { return 31 }
+export function icon_eye(): i64 { return 32 }
+export function icon_clock(): i64 { return 33 }
+export function icon_settings(): i64 { return 34 }
+export function icon_refresh(): i64 { return 35 }
+export function icon_trash(): i64 { return 36 }
+export function icon_file_plus(): i64 { return 37 }
+export function icon_folder_open(): i64 { return 38 }
+export function icon_bolt(): i64 { return 39 }
+export function icon_check(): i64 { return 40 }
+export function icon_brand_logo(): i64 { return 41 }
+export function icon_count(): i64 { return 42 }
+
+/// File name in `app/native/assets/icons/<name>.svg` (fallback SVGs inline for icons not in ForgeADE set).
+export function icon_file_name(id: i64): string {
+    if (id == 0) { return "layout-sidebar-left-collapse" }
+    if (id == 2) { return "palette" }
+    if (id == 5) { return "code" }
+    if (id == 6) { return "folder" }
+    if (id == 7) { return "sparkles" }
+    if (id == 8) { return "search" }
+    if (id == 9) { return "plus" }
+    if (id == 14) { return "download" }
+    if (id == 19) { return "plug" }
+    if (id == 20) { return "cpu" }
+    if (id == 21) { return "file-code" }
+    if (id == 22) { return "pencil" }
+    if (id == 23) { return "circle-check" }
+    if (id == 25) { return "arrow-up" }
+    if (id == 26) { return "copy" }
+    if (id == 27) { return "terminal" }
+    if (id == 28) { return "pin" }
+    if (id == 29) { return "x" }
+    if (id == 30) { return "chevron-down" }
+    if (id == 31) { return "chevron-right" }
+    if (id == 32) { return "eye" }
+    if (id == 33) { return "clock" }
+    if (id == 34) { return "settings" }
+    if (id == 35) { return "refresh" }
+    if (id == 36) { return "trash" }
+    if (id == 37) { return "file-plus" }
+    if (id == 38) { return "folder-open" }
+    if (id == 39) { return "bolt" }
+    if (id == 40) { return "check" }
+    return ""
+}
+
+/// Crisp Tabler-compatible inline SVGs for Studio-exclusive controls (zero missing icons!).
+export function icon_inline_svg(id: i64): string {
+    if (id == 0) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>` }
+    if (id == 1) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4m-2-2v4m7-1h.01M18 11h.01"/></svg>` }
+    if (id == 3) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 4v16M16 4v16M4 8h4M4 16h4M4 12h16M16 8h4M16 16h4"/></svg>` }
+    if (id == 4) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9l-8 4.5-8-4.5v-9l8-4.5z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>` }
+    if (id == 10) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8z"/></svg>` }
+    if (id == 11) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>` }
+    if (id == 12) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v14l-12-7zM4 5v14"/></svg>` }
+    if (id == 13) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v14l12-7zM20 5v14"/></svg>` }
+    if (id == 15) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9l3 3-3 3M15 12h6M6 9l-3 3 3 3M3 12h6M9 18l3 3 3-3M12 15v6M15 6l-3-3-3 3M12 3v6"/></svg>` }
+    if (id == 16) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20l-3-3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v6"/><path d="M16 19h6M19 16v6"/></svg>` }
+    if (id == 17) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M4 8V6a2 2 0 0 1 2-2h2M4 16v2a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v2M16 20h2a2 2 0 0 0 2-2v-2"/></svg>` }
+    if (id == 18) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M3 12h1m8-9v1m8 8h1m-9 8v1M5.6 5.6l.7.7m12.1-.7l-.7.7m0 11.4l.7.7m-12.1-.7l-.7.7"/></svg>` }
+    if (id == 24) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3L18 10a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9L21 13"/></svg>` }
+    if (id == 41) { return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>` }
+    return ""
+}

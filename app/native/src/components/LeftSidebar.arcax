@@ -1,0 +1,221 @@
+/// Collapsible Left Sidebar (280px): Controlled Scrollable Vault (with Mode Filter!) & Scene/Motion/CAD Presets.
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Markdown, Icon, Input, Scroll, Spacer, cn } from "ui"
+import {
+    icon_folders, icon_sparkles, icon_search, icon_plus, icon_x,
+    icon_gamepad, icon_movie, icon_palette, icon_box, icon_code, icon_bolt, icon_settings
+} from "@/app/native/pkg/icons"
+import { mode_short } from "@/core/scene_doc"
+import { skill_count, skill_title, skill_category, skill_desc, skill_prompt } from "@/core/skills"
+import {
+    studio_get, studio_save, studio_clamp_scroll, studio_open_settings,
+    act_select_vault_file, act_clear_vault_mode_filter, act_dispatch_prompt
+} from "../store/studio_state.arca"
+import { parse_i64, lower as str_lower, contains as str_contains, len as str_len } from "std/string"
+
+function mode_thumb_icon(m: i64): i64 {
+    if (m == 1) { return icon_palette() }
+    if (m == 2) { return icon_movie() }
+    if (m == 3) { return icon_box() }
+    if (m == 4) { return icon_code() }
+    return icon_gamepad()
+}
+
+function visible_vault_count(vault_names_len: i64): i64 {
+    const s = studio_get()
+    const q = str_lower(s.vault_search)
+    let c: i64 = 0
+    let i: i64 = 0
+    while (i < vault_names_len) {
+        const nm = s.vault_names.get(i)
+        const lbl = i < s.vault_labels.len() ? s.vault_labels.get(i) : "Scene"
+        const m = i < s.vault_modes.len() ? parse_i64(s.vault_modes.get(i)) : 5
+        const mode_ok = s.vault_filter_mode == 0 || m == s.vault_filter_mode
+        const q_ok = str_len(q) == 0 || str_contains(str_lower(nm), q) || str_contains(str_lower(lbl), q)
+        if (mode_ok && q_ok) { c = c + 1 }
+        i = i + 1
+    }
+    return c
+}
+
+export function LeftSidebar(): Element {
+    const s = studio_get()
+    if (!s.sidebar_open) {
+        return <Row className="w-0 h-full overflow-hidden" />
+    }
+
+    const q = str_lower(s.vault_search)
+    const vis_cnt = visible_vault_count(s.vault_names.len())
+
+    return (
+        <Col className="w-[280px] h-full bg-surface border-r border-subtle shrink-0 overflow-hidden">
+            {/* Segmented Tab Switch: Vault | Presets */}
+            <Row className="p-2.5 border-b border-subtle shrink-0">
+                <Row className="w-full p-0.5 gap-1 rounded-md bg-base border border-subtle">
+                    <Row
+                        className={cn("flex-1 h-7 gap-1.5 rounded-[5px] items-center justify-center cursor-pointer",
+                            s.sidebar_tab == 0 ? "bg-elevated border border-subtle" : "border border-transparent hover:bg-hover")}
+                        onClick={() => { const st = studio_get(); st.sidebar_tab = 0; studio_save(st) }}
+                    >
+                        <Icon iconId={icon_folders()} size={13.5} className={s.sidebar_tab == 0 ? "text-primary" : "text-muted"} />
+                        <Text className={cn("text-xs font-medium", s.sidebar_tab == 0 ? "text-primary" : "text-muted")}>Vault</Text>
+                        <Text className="text-[10px] font-mono text-muted">{`${vis_cnt}`}</Text>
+                    </Row>
+                    <Row
+                        className={cn("flex-1 h-7 gap-1.5 rounded-[5px] items-center justify-center cursor-pointer",
+                            s.sidebar_tab == 1 ? "bg-elevated border border-subtle" : "border border-transparent hover:bg-hover")}
+                        onClick={() => { const st = studio_get(); st.sidebar_tab = 1; studio_save(st) }}
+                    >
+                        <Icon iconId={icon_sparkles()} size={13.5} className={s.sidebar_tab == 1 ? "text-primary" : "text-muted"} />
+                        <Text className={cn("text-xs font-medium", s.sidebar_tab == 1 ? "text-primary" : "text-muted")}>Presets</Text>
+                    </Row>
+                </Row>
+            </Row>
+
+            {/* Tab 0: Vault Project Files (scrollable + mode-filtered!) */}
+            {s.sidebar_tab == 0 && (
+                <Col className="flex-1 overflow-hidden">
+                    <Row className="p-2.5 pb-1.5 gap-2 items-center shrink-0">
+                        <Row className="flex-1 h-8 px-2.5 gap-2 rounded-md bg-base border border-subtle items-center">
+                            <Icon iconId={icon_search()} size={13.5} className="text-muted" />
+                            <Input
+                                value={s.vault_search}
+                                placeholder="Search vault..."
+                                focused={s.focus_id == "vault_search"}
+                                className="flex-1 bg-transparent border-0 text-xs text-primary"
+                                onClick={() => { const st = studio_get(); st.focus_id = "vault_search"; studio_save(st) }}
+                                onChange={(v: string) => { const st = studio_get(); st.vault_search = v; st.vault_scroll_y = 0.0; studio_save(st) }}
+                            />
+                        </Row>
+                        <Row
+                            className="w-8 h-8 rounded-md bg-elevated hover:bg-hover border border-strong items-center justify-center cursor-pointer"
+                            onClick={() => { const st = studio_get(); st.new_file_modal = true; st.new_file_mode = st.active_mode; st.focus_id = "new_file"; studio_save(st) }}
+                        >
+                            <Icon iconId={icon_plus()} size={14.0} className="text-primary" />
+                        </Row>
+                    </Row>
+
+                    {/* Active Mode Filter Strip */}
+                    {s.vault_filter_mode > 0 && (
+                        <Row className="px-2.5 pb-2 gap-1.5 items-center shrink-0">
+                            <Row
+                                className="h-6 px-2.5 gap-2 rounded-md bg-accent-soft border border-accent items-center cursor-pointer shrink-0"
+                                onClick={act_clear_vault_mode_filter}
+                            >
+                                <Text className="text-[10px] font-mono text-accent">{mode_short(s.vault_filter_mode)}</Text>
+                                <Icon iconId={icon_x()} size={10.0} className="text-accent shrink-0" />
+                            </Row>
+                            <Text className="text-[10px] font-mono text-muted">{`${vis_cnt}/${s.vault_names.len()}`}</Text>
+                        </Row>
+                    )}
+
+                    <Scroll
+                        scrollY={s.vault_scroll_y}
+                        onScroll={(dy: f64) => {
+                            const st = studio_get()
+                            st.vault_scroll_y = studio_clamp_scroll(st.vault_scroll_y, dy)
+                            studio_save(st)
+                        }}
+                        className="flex-1 px-2.5 pb-3 gap-2"
+                    >
+                        {vis_cnt == 0 && (
+                            <Col className="w-full p-4 gap-1.5 rounded-lg bg-base border border-subtle items-center">
+                                <Text className="text-xs font-medium text-primary">No matching files</Text>
+                                <Text className="text-[10.5px] text-muted">Clear the mode filter or click + to create one.</Text>
+                            </Col>
+                        )}
+                        {mapRange(s.vault_names.len(), (i: i64) => {
+                            const nm = s.vault_names.get(i)
+                            const lbl = i < s.vault_labels.len() ? s.vault_labels.get(i) : "Scene"
+                            const m = i < s.vault_modes.len() ? parse_i64(s.vault_modes.get(i)) : 5
+                            const is_forge = i < s.vault_paths.len() && str_len(s.vault_paths.get(i)) > 0
+                            if (s.vault_filter_mode > 0 && m != s.vault_filter_mode) {
+                                return <Row className="h-0 overflow-hidden" />
+                            }
+                            if (str_len(q) > 0 && !str_contains(str_lower(nm), q) && !str_contains(str_lower(lbl), q)) {
+                                return <Row className="h-0 overflow-hidden" />
+                            }
+                            const active = i == s.active_file_idx
+                            return (
+                                <Row
+                                    className={cn("w-full p-2 gap-2.5 rounded-lg border items-center cursor-pointer",
+                                        active ? "bg-elevated border-accent" : "bg-base hover:bg-hover border-subtle")}
+                                    onClick={() => act_select_vault_file(i)}
+                                >
+                                    <Row className="w-11 h-9 rounded-md bg-surface border border-subtle items-center justify-center shrink-0">
+                                        <Icon iconId={mode_thumb_icon(m)} size={17.0} className={active ? "text-accent" : (is_forge ? "text-success" : "text-secondary")} />
+                                    </Row>
+                                    <Col className="flex-1 gap-0.5 overflow-hidden">
+                                        <Text className="text-xs font-medium text-primary">{nm}</Text>
+                                        <Row className="gap-1.5 items-center">
+                                            <Row className={cn("w-1.5 h-1.5 rounded-full", active ? "bg-accent" : (is_forge ? "bg-success" : "bg-muted"))} />
+                                            <Text className="text-[10px] font-mono text-muted">{lbl}</Text>
+                                        </Row>
+                                    </Col>
+                                </Row>
+                            )
+                        })}
+                    </Scroll>
+
+                    <Row
+                        className="w-full h-9 px-3 gap-2 bg-base hover:bg-hover border-t border-subtle items-center cursor-pointer shrink-0"
+                        onClick={() => studio_open_settings(4)}
+                    >
+                        <Icon iconId={icon_settings()} size={12.5} className="text-muted" />
+                        <Text className="text-[11px] text-muted">Sync ForgeADE Vault</Text>
+                        <Spacer />
+                        <Text className="text-[10px] font-mono text-muted">{`${s.vault_names.len()}`}</Text>
+                    </Row>
+                </Col>
+            )}
+
+            {/* Tab 1: Scene / Motion / CAD Presets (scrollable!) */}
+            {s.sidebar_tab == 1 && (
+                <Col className="flex-1 overflow-hidden">
+                    <Scroll
+                        scrollY={s.presets_scroll_y}
+                        onScroll={(dy: f64) => {
+                            const st = studio_get()
+                            st.presets_scroll_y = studio_clamp_scroll(st.presets_scroll_y, dy)
+                            studio_save(st)
+                        }}
+                        className="flex-1 p-2.5 gap-2.5"
+                    >
+                        <Text className="text-[10px] font-mono text-muted px-0.5">SCENE / MOTION / CAD PRESETS</Text>
+                        {mapRange(skill_count(), (i: i64) => (
+                            <Col
+                                className="w-full rounded-lg bg-base hover:bg-hover border border-subtle overflow-hidden cursor-pointer"
+                                onClick={() => act_dispatch_prompt(skill_prompt(i))}
+                            >
+                                <Row className="w-full h-[50px] px-3 bg-[#0C0C0FFF] border-b border-subtle items-center justify-between">
+                                    <Row className="gap-2 items-center">
+                                        <Row className="w-7 h-7 rounded-md bg-elevated border border-strong items-center justify-center">
+                                            <Icon iconId={i == 1 ? icon_movie() : (i == 2 ? icon_gamepad() : (i == 5 ? icon_box() : icon_bolt()))} size={14.0} className="text-accent" />
+                                        </Row>
+                                        <Text className="text-[10px] font-mono text-secondary">{skill_category(i)}</Text>
+                                    </Row>
+                                    <Row className="w-2 h-2 rounded-full bg-success" />
+                                </Row>
+                                <Col className="w-full p-2.5 gap-1">
+                                    <Text className="text-xs font-semibold text-primary">{skill_title(i)}</Text>
+                                    <Markdown className="w-full text-[11px] text-muted" text={skill_desc(i)} />
+                                </Col>
+                            </Col>
+                        ))}
+                    </Scroll>
+
+                    <Row
+                        className="w-full h-9 px-3 gap-2 bg-base hover:bg-hover border-t border-subtle items-center cursor-pointer shrink-0"
+                        onClick={() => studio_open_settings(3)}
+                    >
+                        <Icon iconId={icon_sparkles()} size={12.5} className="text-accent" />
+                        <Text className="text-[11px] text-secondary">Agent Skills (SKILL.md)</Text>
+                        <Spacer />
+                        <Text className="text-[10px] font-mono text-accent">{`${s.agent_skill_names.len()}`}</Text>
+                    </Row>
+                </Col>
+            )}
+        </Col>
+    )
+}

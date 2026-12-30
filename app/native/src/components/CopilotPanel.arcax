@@ -1,0 +1,221 @@
+/// Right Panel: Arca Copilot (340px) — Session History + New Session + Controlled Scroll + ForgeADE Composer.
+
+import { Element, mapRange } from "react"
+import { Col, Row, Text, Markdown, Icon, Input, Scroll, Spacer, cn } from "ui"
+import {
+    icon_sparkles, icon_cpu, icon_chevron_down, icon_clock, icon_plus,
+    icon_check_circle, icon_paperclip, icon_arrow_up, icon_settings, icon_bolt
+} from "@/app/native/pkg/icons"
+import { acp_harness_short, effort_label } from "@/core/acp_bridge"
+import {
+    studio_get, studio_save, studio_clamp_scroll, active_file_name, active_model_label,
+    project_session_count, studio_open_model_picker, studio_open_settings, studio_open_sessions,
+    studio_set_effort, act_new_session, act_dispatch_prompt,
+    act_toggle_wireframe, act_toggle_particles, act_cycle_lighting
+} from "../store/studio_state.arca"
+import { eq as str_eq, len as str_len } from "std/string"
+
+export function CopilotPanel(): Element {
+    const s = studio_get()
+    const elapsed_sec = s.acp_elapsed_ms / 1000
+    const status_text = if s.acp_running {
+        "Working..."
+    } else if s.acp_elapsed_ms > 0 {
+        `Worked for ${elapsed_sec}s`
+    } else {
+        "Ready"
+    }
+
+    return (
+        <Col className="w-[340px] h-full bg-surface border-l border-subtle shrink-0 overflow-hidden">
+            {/* Compact Header with Session History & New Session */}
+            <Row className="w-full h-[36px] px-3 gap-1.5 border-b border-subtle items-center shrink-0">
+                <Icon iconId={icon_sparkles()} size={13.5} className="text-accent" />
+                <Text className="text-xs font-semibold text-primary">Arca Copilot</Text>
+                <Row className="h-4 px-1.5 rounded bg-elevated border border-subtle items-center">
+                    <Text className="text-[9.5px] font-mono text-secondary">{acp_harness_short(s.harness_idx)}</Text>
+                </Row>
+                <Spacer />
+                {/* Session History Trigger */}
+                <Row
+                    className="h-6 px-1.5 gap-1 rounded hover:bg-hover items-center cursor-pointer"
+                    onClick={studio_open_sessions}
+                >
+                    <Icon iconId={icon_clock()} size={12.0} className="text-muted" />
+                    <Text className="text-[9.5px] font-mono text-muted">{`${project_session_count(s)}`}</Text>
+                </Row>
+                {/* New Session */}
+                <Row
+                    className="w-6 h-6 rounded hover:bg-hover items-center justify-center cursor-pointer"
+                    onClick={act_new_session}
+                >
+                    <Icon iconId={icon_plus()} size={12.5} className="text-muted" />
+                </Row>
+                <Row
+                    className="w-6 h-6 rounded hover:bg-hover items-center justify-center cursor-pointer"
+                    onClick={() => studio_open_settings(0)}
+                >
+                    <Icon iconId={icon_settings()} size={12.5} className="text-muted" />
+                </Row>
+            </Row>
+
+            {/* Controlled Scrollable Chat Stream */}
+            <Scroll
+                scrollY={s.chat_scroll_y}
+                onScroll={(dy: f64) => {
+                    const st = studio_get()
+                    st.chat_scroll_y = studio_clamp_scroll(st.chat_scroll_y, dy)
+                    studio_save(st)
+                }}
+                className="flex-1 p-3 gap-3"
+            >
+                {s.chat_texts.len() == 0 && !s.acp_running && str_len(s.acp_error) == 0 && (
+                    <Col className="w-full p-4 gap-3 rounded-xl bg-base border border-subtle items-start">
+                        <Row className="gap-2 items-center">
+                            <Row className="w-7 h-7 rounded-md bg-accent-soft border border-accent items-center justify-center">
+                                <Icon iconId={icon_sparkles()} size={14.0} className="text-accent" />
+                            </Row>
+                            <Col className="gap-0.5">
+                                <Text className="text-xs font-semibold text-primary">Ready to build</Text>
+                                <Text className="text-[10.5px] font-mono text-muted">{`${s.agent_skill_names.len()} Agent Skills · ${s.prov_models.len()} models`}</Text>
+                            </Col>
+                        </Row>
+                        <Markdown
+                            className="w-full text-[11.5px] text-secondary"
+                            text={`Project: **${s.active_project}** (${if s.empty_canvas { "empty canvas" } else { active_file_name(s) }}). Connected to **${acp_harness_short(s.harness_idx)}** (${active_model_label(s)}).`}
+                        />
+                        <Row className="w-full gap-1.5">
+                            <Row
+                                className="h-6 px-2.5 rounded-md bg-elevated hover:bg-hover border border-subtle items-center cursor-pointer"
+                                onClick={studio_open_model_picker}
+                            >
+                                <Text className="text-[10.5px] text-primary">Switch Model</Text>
+                            </Row>
+                            <Row
+                                className="h-6 px-2.5 rounded-md bg-elevated hover:bg-hover border border-subtle items-center cursor-pointer"
+                                onClick={studio_open_sessions}
+                            >
+                                <Text className="text-[10.5px] text-secondary">History</Text>
+                            </Row>
+                        </Row>
+                    </Col>
+                )}
+
+                {mapRange(s.chat_texts.len(), (i: i64) => {
+                    const is_user = str_eq(s.chat_roles.get(i), "user")
+                    const is_last_agent = !is_user && i == s.chat_texts.len() - 1
+                    return (
+                        <Col className="w-full gap-1.5">
+                            {is_last_agent && (s.acp_running || s.acp_steps.len() > 0 || s.acp_elapsed_ms > 0) && (
+                                <Col className="w-full rounded-lg bg-base border border-subtle p-2 gap-1">
+                                    <Row className="w-full gap-1.5 items-center">
+                                        <Icon iconId={icon_cpu()} size={11.5} className={s.acp_running ? "text-accent" : "text-success"} />
+                                        <Text className="text-[10px] font-mono text-secondary">{status_text}</Text>
+                                        <Spacer />
+                                        <Text className="text-[9.5px] font-mono text-muted">{if i < s.chat_tools.len() { s.chat_tools.get(i) } else { "" }}</Text>
+                                    </Row>
+                                    {mapRange(s.acp_steps.len(), (si: i64) => (
+                                        <Row className="w-full gap-1.5 items-center">
+                                            <Icon iconId={icon_check_circle()} size={11.0} className="text-success" />
+                                            <Text className="flex-1 text-[10px] font-mono text-muted">{s.acp_steps.get(si)}</Text>
+                                        </Row>
+                                    ))}
+                                </Col>
+                            )}
+                            <Col className={cn("w-full p-2.5 rounded-lg",
+                                is_user ? "bg-elevated border border-subtle" : "bg-transparent px-1")}>
+                                <Markdown
+                                    className={cn("w-full text-xs", is_user ? "text-primary" : "text-secondary")}
+                                    text={s.chat_texts.get(i)}
+                                />
+                            </Col>
+                        </Col>
+                    )
+                })}
+
+                {s.acp_running && s.acp_reply_buf == "" && (
+                    <Row className="w-full p-2.5 gap-2 rounded-lg bg-base border border-subtle items-center">
+                        <Icon iconId={icon_bolt()} size={13.0} className="text-accent" />
+                        <Text className="text-[11px] font-mono text-secondary">{`Streaming from ${acp_harness_short(s.harness_idx)}...`}</Text>
+                    </Row>
+                )}
+
+                {str_len(s.acp_error) > 0 && (
+                    <Col className="w-full p-2.5 gap-1 rounded-lg bg-[#2A1215FF] border border-[#7F1D1DFF]">
+                        <Text className="text-[10.5px] font-mono font-semibold text-[#FCA5A5FF]">Stream Error</Text>
+                        <Markdown className="w-full text-[11px] text-[#FECACAFF]" text={s.acp_error} />
+                    </Col>
+                )}
+            </Scroll>
+
+            {/* Quick Viewport Chips */}
+            <Row className="w-full px-3 pt-2 pb-1.5 gap-1.5 border-t border-subtle shrink-0">
+                <Row className="h-6 px-2 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={act_toggle_wireframe}>
+                    <Text className="text-[10.5px] text-secondary">Wireframe</Text>
+                </Row>
+                <Row className="h-6 px-2 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={act_toggle_particles}>
+                    <Text className="text-[10.5px] text-secondary">Particles</Text>
+                </Row>
+                <Row className="h-6 px-2 rounded bg-base hover:bg-hover border border-subtle items-center cursor-pointer" onClick={act_cycle_lighting}>
+                    <Text className="text-[10.5px] text-secondary">Lighting</Text>
+                </Row>
+            </Row>
+
+            {/* Composer */}
+            <Col className="p-3 pt-1 shrink-0">
+                <Col className="w-full rounded-xl bg-base border border-strong p-2.5 gap-2">
+                    <Input
+                        value={s.chat_input}
+                        placeholder="Ask Arca Agent..."
+                        focused={s.focus_id == "chat"}
+                        className="w-full h-9 px-1 bg-transparent border-0 text-xs text-primary"
+                        onClick={() => { const st = studio_get(); st.focus_id = "chat"; studio_save(st) }}
+                        onChange={(v: string) => { const st = studio_get(); st.chat_input = v; studio_save(st) }}
+                        onKeyDown={(key: i64) => {
+                            if (key === 36 || key === 76) {
+                                const st = studio_get()
+                                act_dispatch_prompt(st.chat_input)
+                            }
+                        }}
+                    />
+
+                    <Row className="w-full pt-1.5 gap-1.5 border-t border-subtle items-center">
+                        <Row
+                            className="w-6 h-6 rounded hover:bg-hover items-center justify-center cursor-pointer shrink-0"
+                            onClick={() => {
+                                const st = studio_get()
+                                st.toast_msg = `Context: ${active_file_name(st)}`
+                                studio_save(st)
+                            }}
+                        >
+                            <Icon iconId={icon_paperclip()} size={13.0} className="text-muted" />
+                        </Row>
+
+                        <Row
+                            className="flex-1 h-6 px-2 gap-1 rounded-md bg-surface hover:bg-hover border border-subtle items-center cursor-pointer overflow-hidden"
+                            onClick={studio_open_model_picker}
+                        >
+                            <Icon iconId={icon_sparkles()} size={11.5} className="text-accent shrink-0" />
+                            <Text className="flex-1 text-[10.5px] font-medium text-primary">{active_model_label(s)}</Text>
+                            <Icon iconId={icon_chevron_down()} size={10.5} className="text-muted shrink-0" />
+                        </Row>
+
+                        <Row
+                            className="h-6 px-2 rounded-md bg-surface hover:bg-hover border border-subtle items-center cursor-pointer shrink-0"
+                            onClick={() => studio_set_effort((s.effort_idx + 1) % 4)}
+                        >
+                            <Text className="text-[10px] font-mono text-secondary">{effort_label(s.effort_idx)}</Text>
+                        </Row>
+
+                        <Row
+                            className="w-7 h-7 rounded-full bg-[#E4E4E7FF] hover:bg-white items-center justify-center cursor-pointer shrink-0"
+                            onClick={() => act_dispatch_prompt(studio_get().chat_input)}
+                        >
+                            <Icon iconId={icon_arrow_up()} size={14.0} className="text-[#09090BFF]" />
+                        </Row>
+                    </Row>
+                </Col>
+            </Col>
+        </Col>
+    )
+}
